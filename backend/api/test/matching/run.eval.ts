@@ -6,7 +6,7 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { generateDistractors, SYNTHETIC_SEED } from './generate-synthetic.js';
 import { mean, percentile, recallAt, reciprocalRank, score, type Scores } from './metrics.js';
-import { CURRENT_TAKE, SYSTEMS } from './systems.js';
+import { keywordBaseline, PREVIOUS_TAKE, section7Scorer, SYSTEMS } from './systems.js';
 import { rankAll, type EvalDataset, type EvalQuery, type EvalReport, type MatchSystem } from './types.js';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -103,19 +103,27 @@ it('writes docs/matching-eval.md', () => {
 
   // How much of each half the current newest-100 cap can reach at all.
   const newest = new Set(
-    [...synthetic.pool].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, CURRENT_TAKE).map((r) => r.id),
+    [...synthetic.pool].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, PREVIOUS_TAKE).map((r) => r.id),
   );
   const reach = (queries: readonly EvalQuery[]) => {
     const relevant = queries.flatMap((q) => q.relevant);
     const reachable = relevant.filter((id) => newest.has(id)).length;
     const anyReachable = queries.filter((q) => q.relevant.some((id) => newest.has(id))).length;
     return (
-      `**Why current matches() scores so low:** it only scores the ${CURRENT_TAKE} newest open reports, so once a campus ` +
-      `has more than ${CURRENT_TAKE} open reports, older ones are never considered. This pool has ${synthetic.pool.length}: ` +
-      `${reachable} of these queries' ${relevant.length} relevant reports are among the newest ${CURRENT_TAKE}, and ` +
+      `**Why the previous algorithm scores so low:** it only scores the ${PREVIOUS_TAKE} newest open reports, so once a campus ` +
+      `has more than ${PREVIOUS_TAKE} open reports, older ones are never considered. This pool has ${synthetic.pool.length}: ` +
+      `${reachable} of these queries' ${relevant.length} relevant reports are among the newest ${PREVIOUS_TAKE}, and ` +
       `${anyReachable} of ${queries.length} queries have at least one. The row measures that cap, not the quality of its ` +
       `scoring. **The no-cap row is the fair comparison for scoring quality.**`
     );
+  };
+
+  // A generated comparison, so the summary can never claim more than the tables show.
+  const compare = (label: string, results: Map<MatchSystem, Scores>) => {
+    const [ours, base] = [results.get(section7Scorer)!, results.get(keywordBaseline)!];
+    const word = (a: number, b: number) => (a > b ? 'higher' : a < b ? 'lower' : 'equal');
+    return `- ${label}: R@5 ${f3(ours.recall5)} vs ${f3(base.recall5)} (${word(ours.recall5, base.recall5)}), ` +
+      `MRR ${f3(ours.mrr)} vs ${f3(base.mrr)} (${word(ours.mrr, base.mrr)}).`;
   };
 
   const lines = [
@@ -125,12 +133,22 @@ it('writes docs/matching-eval.md', () => {
     '>',
     '> **The synthetic results are measured on synthetic, template-generated data.** They show how the systems compare on',
     '> the noise the generator models, not how they perform on real campus reports. Its noise tags were designed alongside',
-    '> the planned scorer features, so gains on those tags are optimistic. **The hand-written set is the credibility check**;',
-    '> it is small and its labels are still a draft (see below).',
+    '> the scorer features, so gains on those tags are optimistic. **The hand-written set is the intended credibility check,',
+    '> labels not yet reviewed by the project owner** (see below).',
     '',
     'project.md §7 and §11: Precision@5, Recall@5 and Mean Reciprocal Rank against a keyword-only baseline, plus latency.',
-    'The §7 weighted scorer is not implemented yet. It will be added to this report as a third system when it lands, and',
-    'no improvement is claimed until its numbers are here.',
+    '',
+    '**§7 scorer against the keyword baseline** (generated from the tables below):',
+    '',
+    compare('Synthetic test half', sets.test),
+    compare('Synthetic tuning half', sets.tuning),
+    compare('Hand-written set', sets.human),
+    '',
+    'The scorer beats the baseline on synthetic data and loses to it on the hand-written set, so **no improvement is',
+    'claimed.** What the hand-written misses show (read by hand at commit time; no weights were changed on that set): in',
+    'each of the 7 queries whose relevant report is not in the top 5, the relevant report has a different free-text',
+    'category (Bottle and Personal items, Clothes and Clothing, Storage and Electronics), so it scores 0 of the 25 category',
+    'points while other items filed under the same category word collect them. Category is an exact match by design.',
     '',
     '## Results',
     '',
@@ -148,13 +166,13 @@ it('writes docs/matching-eval.md', () => {
     '',
     reach(tuning),
     '',
-    `### Hand-written set (${human.queries.length} queries, labels DRAFT)`,
+    `### Hand-written set (${human.queries.length} queries): intended credibility check, labels not yet reviewed by the project owner`,
     '',
     `Label status: ${human.labelStatus}`,
     '',
     ...scoreTable(sets.human),
     '',
-    `The pool has ${human.pool.length} reports, so the newest-${CURRENT_TAKE} cap does not bite here and the current and`,
+    `The pool has ${human.pool.length} reports, so the newest-${PREVIOUS_TAKE} cap does not bite here and the previous and`,
     'no-cap rows are identical. With so few queries, MRR is the most telling column.',
     '',
     '### Synthetic test half by tag — SYNTHETIC',
@@ -171,17 +189,20 @@ it('writes docs/matching-eval.md', () => {
     '',
     `In-process scoring and ranking time for one query over the candidates the system scores, on the ${test.length} synthetic`,
     `test queries (${WARMUP_PASSES} warm-up passes, then ${TIMED_PASSES} timed passes: ${test.length * TIMED_PASSES} samples per cell).`,
-    'Database and HTTP time are not included. Pools above 300 add unlabelled synthetic distractors.',
+    'Database and HTTP time are not included. Pools above 300 add unlabelled synthetic distractors. The §7 scorer',
+    'tokenises every candidate and builds an IDF table per request, so its time grows linearly with the pool.',
     '',
     row(['System', ...POOL_SIZES.flatMap((n) => [`${n} p50`, `${n} p95`])]),
     row(['---', ...POOL_SIZES.flatMap(() => ['---:', '---:'])]),
     ...latencyRows,
     '',
     `Measured on Node ${process.version}, ${process.platform}, ${cpus()[0]?.model.trim() ?? 'unknown CPU'}, under Vitest in a single worker.`,
-    `The current system scores only the ${CURRENT_TAKE} newest candidates, so its time stays flat as the pool grows; the`,
-    `database's ORDER BY createdAt DESC LIMIT ${CURRENT_TAKE} that picks them is not timed.`,
+    `The previous algorithm scores only the ${PREVIOUS_TAKE} newest candidates, so its time stays flat as the pool grows; the`,
+    `database's ORDER BY createdAt DESC LIMIT ${PREVIOUS_TAKE} that picks them is not timed.`,
     '',
     '## Datasets',
+    '',
+    '**Both sets are frozen.** Any future change to either file must be explained in this section.',
     '',
     `**Synthetic** (\`test/matching/data/synthetic.json\`, frozen). ${synthetic.description}`,
     `${relevantCount(synthetic)} relevant reports in all. Split ${tuning.length}/${test.length} into tuning and test with the same seed.`,
@@ -198,7 +219,7 @@ it('writes docs/matching-eval.md', () => {
     '',
     `Query tags: ${tagCounts(synthetic)}.`,
     '',
-    `**Hand-written** (\`test/matching/data/human.json\`). ${human.description} ${relevantCount(human)} relevant reports.`,
+    `**Hand-written** (\`test/matching/data/human.json\`, frozen; intended credibility check, labels not yet reviewed by the project owner). ${human.description} ${relevantCount(human)} relevant reports.`,
     'Written separately from the generator in free-form wording, including abbreviations (LH-A), aliases (HP and',
     'Hewlett-Packard, Redmi and Xiaomi), colour clashes (a gold frame in a brown case), typos and a found date before the',
     "owner's window.",
@@ -223,11 +244,15 @@ it('writes docs/matching-eval.md', () => {
     '',
     '- **Not independent.** The synthetic set and the systems are written by the same author, and the noise tags were',
     '  designed alongside the planned scorer features, so synthetic gains (per-tag gains above all) are optimistic. The',
-    '  set was frozen before the new scorer was written.',
+    '  set was frozen before the §7 scorer was written, and its weights are the production weights, not tuned on it.',
     '- **Independence in code.** The scorer in `src/` shares no colour, synonym or brand-alias lists with',
     '  `test/matching/`; `src-independence.spec.ts` fails if anything in `src/` imports from it.',
-    `- **The hand-written set is the credibility check**, but it has only ${human.queries.length} queries, so one query`,
-    `  moves its MRR by up to ${f3(1 / human.queries.length)}. Its labels are not yet reviewed.`,
+    `- **The hand-written set is the intended credibility check**, but it has only ${human.queries.length} queries, so one`,
+    `  query moves its MRR by up to ${f3(1 / human.queries.length)}. Its labels are not yet reviewed by the project owner.`,
+    '- **Location** is compared by shared words only. Different names for one place (LH-A and Lecture Hall A) do not',
+    '  match; campus zones wait for the Campus normalisation decision.',
+    '- **No synonym or alias lists** in the scorer (by design): noun synonyms and brand aliases (Redmi and Xiaomi) score',
+    '  only through any other words the reports share.',
     '- One campus, all reports open at once, and no churn: real pools change while a report is open.',
     '- Latency covers in-process scoring only, on one machine.',
     '',

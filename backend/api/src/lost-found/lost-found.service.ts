@@ -16,6 +16,7 @@ import type { UploadedImageFile } from '../images/uploaded-file.js';
 import { LostFoundPhoto } from './entities/lost-found-photo.entity.js';
 import { canViewPhotos, canViewReport, type PhotoViewer } from './photo-access.js';
 import { ITEM_DATE_GRACE_DAYS, MAX_ITEM_WINDOW_DAYS } from './lost-found-attributes.js';
+import { MATCH_LIMIT, rankMatches } from './matching/match-scorer.js';
 import { User } from '../users/entities/user.entity.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { ReportTarget } from '../reports/entities/report.entity.js';
@@ -281,47 +282,21 @@ export class LostFoundService {
     const oppositeType = report.type === LostFoundType.LOST
       ? LostFoundType.FOUND
       : LostFoundType.LOST;
+    // Every open candidate is scored (project.md §7), not just the newest: an older report can be
+    // the right one. Only the top MATCH_LIMIT are returned.
     const candidates = await this.reports.find({
       where: {
         campus,
         type: oppositeType,
         status: LostFoundStatus.OPEN,
       },
-      order: { createdAt: 'DESC' },
-      take: 100,
     });
 
-    const words = (value: string) => new Set(
-      value.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3),
-    );
-    const reportWords = words(`${report.title} ${report.description}`);
-    const reportDate = new Date(`${report.itemDate}T00:00:00Z`).getTime();
-
     const eligible = candidates.filter((candidate) => candidate.id !== report.id && candidate.reporterId !== userId);
+    const ranked = rankMatches(report, eligible, MATCH_LIMIT);
     // Matching a LOST report surfaces FOUND reports: their photos must stay hidden here too.
-    const responses = new Map((await this.withPhotos(eligible, viewer)).map((r) => [r.id, r]));
-    return eligible
-      .map((candidate) => {
-        const candidateWords = words(`${candidate.title} ${candidate.description}`);
-        const sharedWords = [...reportWords].filter((word) => candidateWords.has(word)).length;
-        const sameLocation = candidate.location.trim().toLocaleLowerCase() === report.location.trim().toLocaleLowerCase();
-        const candidateDate = new Date(`${candidate.itemDate}T00:00:00Z`).getTime();
-        const daysApart = Math.abs(reportDate - candidateDate) / 86_400_000;
-        const sameCategory = candidate.category.trim().toLocaleLowerCase() === report.category.trim().toLocaleLowerCase();
-        const score = Math.min(sharedWords * 15, 35)
-          + (sameLocation ? 30 : 0)
-          + (sameCategory ? 20 : 0)
-          + (daysApart <= 1 ? 15 : daysApart <= 3 ? 8 : 0);
-        const reasons = [
-          ...(sharedWords ? ['Similar description keywords'] : []),
-          ...(sameLocation ? ['Same reported location'] : []),
-          ...(sameCategory ? ['Same category'] : []),
-          ...(daysApart <= 3 ? ['Dates are within 3 days'] : []),
-        ];
-        return { report: responses.get(candidate.id)!, score, reasons };
-      })
-      .filter((match) => match.score > 0)
-      .sort((a, b) => b.score - a.score || new Date(b.report.createdAt).getTime() - new Date(a.report.createdAt).getTime());
+    const responses = await this.withPhotos(ranked.map((match) => match.candidate), viewer);
+    return ranked.map(({ score, reasons, breakdown }, i) => ({ report: responses[i], score, reasons, breakdown }));
   }
 
   async submitClaim(reportId: string, userId: string, dto: CreateLostFoundClaimDto) {

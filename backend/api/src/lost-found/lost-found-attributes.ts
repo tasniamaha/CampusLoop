@@ -8,7 +8,11 @@ export const LOST_FOUND_COLORS = [
 ] as const;
 export type LostFoundColor = (typeof LOST_FOUND_COLORS)[number];
 
-/** A time window (itemDate to itemDateTo) spans at most this many days. */
+/**
+ * A time window (itemDate to itemDateTo) spans at most this many days. The database enforces the
+ * same limit in CHK_lost_found_item_window (migration 1793800000000), so changing this value also
+ * needs a new migration that replaces that check.
+ */
 export const MAX_ITEM_WINDOW_DAYS = 30;
 
 /**

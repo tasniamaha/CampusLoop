@@ -100,6 +100,8 @@ jobs:
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-mine-http.e2e-spec.ts
       - name: Lost-and-found attribute tests (colour, brand, time window)
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-attributes-http.e2e-spec.ts
+      - name: Lost-and-found match tests (campus, type, exclusions, top 20, photos hidden)
+        run: npx vitest run --config vitest.config.e2e.ts test/lost-found-matches-http.e2e-spec.ts
       - name: Study group concurrency tests (INV-4 participant limit, real MySQL)
         run: npx vitest run --config vitest.config.e2e.ts test/study-groups-concurrency.e2e-spec.ts
       - name: Study group page tests (group and member visibility)

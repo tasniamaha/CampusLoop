@@ -2,6 +2,7 @@
 // (campus and type filters already applied) and returns candidate ids in the order the system
 // would return them.
 
+import { rankMatches } from '../../src/lost-found/matching/match-scorer.js';
 import type { EvalReport, MatchSystem } from './types.js';
 
 const words = (value: string) =>
@@ -30,16 +31,16 @@ export const keywordBaseline: MatchSystem = {
   },
 };
 
-/** The production cap in LostFoundService.matches() as of commit a105fd3. */
-export const CURRENT_TAKE = 100;
+/** The candidate cap the previous LostFoundService.matches() had, up to commit 7e0063d. */
+export const PREVIOUS_TAKE = 100;
 
 /**
- * The per-candidate scoring of LostFoundService.matches() as of commit a105fd3, copied verbatim so
- * it can still be measured after the new scorer replaces it. As in the service, the query's words
- * and date are computed once per query. current-matches.spec.ts checks this copy against the live
- * service while the two are meant to agree.
+ * The per-candidate scoring of the previous LostFoundService.matches() (a105fd3 to 7e0063d), copied
+ * verbatim so it can still be measured after the §7 scorer replaced it. As in the service, the
+ * query's words and date are computed once per query. Until the replacement, a spec checked this
+ * copy against the live service on 20 queries.
  */
-export function currentScorer(report: EvalReport): (candidate: EvalReport) => { score: number; reasons: string[] } {
+export function previousScorer(report: EvalReport): (candidate: EvalReport) => { score: number; reasons: string[] } {
   const reportWords = words(`${report.title} ${report.description}`);
   const reportDate = new Date(`${report.itemDate}T00:00:00Z`).getTime();
   return (candidate) => {
@@ -63,8 +64,8 @@ export function currentScorer(report: EvalReport): (candidate: EvalReport) => { 
   };
 }
 
-function rankByCurrentScore(query: EvalReport, candidates: readonly EvalReport[]): string[] {
-  const scoreOf = currentScorer(query);
+function rankByPreviousScore(query: EvalReport, candidates: readonly EvalReport[]): string[] {
+  const scoreOf = previousScorer(query);
   return candidates
     .filter((candidate) => candidate.id !== query.id)
     .map((candidate) => ({ candidate, score: scoreOf(candidate).score }))
@@ -74,25 +75,40 @@ function rankByCurrentScore(query: EvalReport, candidates: readonly EvalReport[]
 }
 
 /**
- * The current production algorithm end to end: the database returns the CURRENT_TAKE newest open
- * candidates (ORDER BY createdAt DESC LIMIT 100), and the service scores them, keeps score > 0
- * and sorts by score, newest first on ties.
+ * The previous production algorithm end to end: the database returned the PREVIOUS_TAKE newest
+ * open candidates (ORDER BY createdAt DESC LIMIT 100), and the service scored them, kept score > 0
+ * and sorted by score, newest first on ties.
  */
-export const currentMatches: MatchSystem = {
-  name: 'current matches()',
-  description: `Production algorithm at a105fd3: newest ${CURRENT_TAKE} candidates only, crude weights 35/30/20/15.`,
-  select: (pool) => [...pool].sort(newestFirst).slice(0, CURRENT_TAKE),
-  rank: rankByCurrentScore,
+export const previousAlgorithm: MatchSystem = {
+  name: 'previous algorithm',
+  description: `The matches() algorithm before the §7 scorer (a105fd3 to 7e0063d): newest ${PREVIOUS_TAKE} candidates only, crude weights 35/30/20/15.`,
+  select: (pool) => [...pool].sort(newestFirst).slice(0, PREVIOUS_TAKE),
+  rank: rankByPreviousScore,
 };
 
 /**
- * Diagnostic only, not a production system: the current scoring over the whole pool, without the
+ * Diagnostic only, not a production system: the previous scoring over the whole pool, without the
  * newest-100 cap. Separates the cost of the cap from the cost of the crude weights.
  */
-export const currentScoringUncapped: MatchSystem = {
-  name: 'current, no cap (diagnostic)',
-  description: 'The current scoring over every candidate, without the newest-100 cap: the fair comparison for scoring quality. Not a production system.',
-  rank: rankByCurrentScore,
+export const previousScoringUncapped: MatchSystem = {
+  name: 'previous, no cap (diagnostic)',
+  description: 'The previous scoring over every candidate, without the newest-100 cap: the fair comparison for scoring quality. Not a production system.',
+  rank: rankByPreviousScore,
 };
 
-export const SYSTEMS: readonly MatchSystem[] = [keywordBaseline, currentMatches, currentScoringUncapped];
+/**
+ * The production §7 scorer, called exactly as LostFoundService.matches() calls it: every open
+ * candidate scored, the top MATCH_LIMIT (20) returned. The eval adds the report types, which the
+ * dataset leaves implicit (queries are LOST, the pool is FOUND).
+ */
+export const section7Scorer: MatchSystem = {
+  name: '§7 scorer',
+  description: 'Production scorer in src/lost-found/matching/match-scorer.ts: TF-IDF text 35, category 25, colour and brand 15, location words 15, time window 10; every candidate scored, top 20 returned.',
+  rank: (query, candidates) =>
+    rankMatches(
+      { ...query, type: 'lost' },
+      candidates.filter((candidate) => candidate.id !== query.id).map((candidate) => ({ ...candidate, type: 'found' })),
+    ).map((match) => match.candidate.id),
+};
+
+export const SYSTEMS: readonly MatchSystem[] = [keywordBaseline, previousAlgorithm, previousScoringUncapped, section7Scorer];

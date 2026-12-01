@@ -4,12 +4,22 @@
 >
 > **The synthetic results are measured on synthetic, template-generated data.** They show how the systems compare on
 > the noise the generator models, not how they perform on real campus reports. Its noise tags were designed alongside
-> the planned scorer features, so gains on those tags are optimistic. **The hand-written set is the credibility check**;
-> it is small and its labels are still a draft (see below).
+> the scorer features, so gains on those tags are optimistic. **The hand-written set is the intended credibility check,
+> labels not yet reviewed by the project owner** (see below).
 
 project.md §7 and §11: Precision@5, Recall@5 and Mean Reciprocal Rank against a keyword-only baseline, plus latency.
-The §7 weighted scorer is not implemented yet. It will be added to this report as a third system when it lands, and
-no improvement is claimed until its numbers are here.
+
+**§7 scorer against the keyword baseline** (generated from the tables below):
+
+- Synthetic test half: R@5 0.487 vs 0.313 (higher), MRR 0.378 vs 0.229 (higher).
+- Synthetic tuning half: R@5 0.625 vs 0.438 (higher), MRR 0.489 vs 0.357 (higher).
+- Hand-written set: R@5 0.650 vs 0.950 (lower), MRR 0.416 vs 0.733 (lower).
+
+The scorer beats the baseline on synthetic data and loses to it on the hand-written set, so **no improvement is
+claimed.** What the hand-written misses show (read by hand at commit time; no weights were changed on that set): in
+each of the 7 queries whose relevant report is not in the top 5, the relevant report has a different free-text
+category (Bottle and Personal items, Clothes and Clothing, Storage and Electronics), so it scores 0 of the 25 category
+points while other items filed under the same category word collect them. Category is an exact match by design.
 
 ## Results
 
@@ -18,12 +28,13 @@ no improvement is claimed until its numbers are here.
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.080 | 0.313 | 0.229 |
-| current matches() | 0.010 | 0.037 | 0.072 |
-| current, no cap (diagnostic) | 0.090 | 0.350 | 0.338 |
+| previous algorithm | 0.010 | 0.037 | 0.072 |
+| previous, no cap (diagnostic) | 0.090 | 0.350 | 0.338 |
+| §7 scorer | 0.115 | 0.487 | 0.378 |
 
 Best possible P@5 on these queries: 0.235 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
-**Why current matches() scores so low:** it only scores the 100 newest open reports, so once a campus has more than 100 open reports, older ones are never considered. This pool has 300: 15 of these queries' 47 relevant reports are among the newest 100, and 13 of 40 queries have at least one. The row measures that cap, not the quality of its scoring. **The no-cap row is the fair comparison for scoring quality.**
+**Why the previous algorithm scores so low:** it only scores the 100 newest open reports, so once a campus has more than 100 open reports, older ones are never considered. This pool has 300: 15 of these queries' 47 relevant reports are among the newest 100, and 13 of 40 queries have at least one. The row measures that cap, not the quality of its scoring. **The no-cap row is the fair comparison for scoring quality.**
 
 ### Synthetic set, tuning half (40 queries) — SYNTHETIC
 
@@ -32,26 +43,28 @@ Reported for completeness. Any weight tuning uses this half only, so the test ha
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.105 | 0.438 | 0.357 |
-| current matches() | 0.055 | 0.237 | 0.211 |
-| current, no cap (diagnostic) | 0.120 | 0.487 | 0.437 |
+| previous algorithm | 0.055 | 0.237 | 0.211 |
+| previous, no cap (diagnostic) | 0.120 | 0.487 | 0.437 |
+| §7 scorer | 0.155 | 0.625 | 0.489 |
 
 Best possible P@5 on these queries: 0.240 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
-**Why current matches() scores so low:** it only scores the 100 newest open reports, so once a campus has more than 100 open reports, older ones are never considered. This pool has 300: 19 of these queries' 48 relevant reports are among the newest 100, and 17 of 40 queries have at least one. The row measures that cap, not the quality of its scoring. **The no-cap row is the fair comparison for scoring quality.**
+**Why the previous algorithm scores so low:** it only scores the 100 newest open reports, so once a campus has more than 100 open reports, older ones are never considered. This pool has 300: 19 of these queries' 48 relevant reports are among the newest 100, and 17 of 40 queries have at least one. The row measures that cap, not the quality of its scoring. **The no-cap row is the fair comparison for scoring quality.**
 
-### Hand-written set (20 queries, labels DRAFT)
+### Hand-written set (20 queries): intended credibility check, labels not yet reviewed by the project owner
 
 Label status: DRAFT: all queries, reports and labels written by Claude, the coding assistant, including the distractors h-f46 to h-f95. Awaiting review or relabelling by the project owner; not yet human-reviewed.
 
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.190 | 0.950 | 0.733 |
-| current matches() | 0.110 | 0.550 | 0.401 |
-| current, no cap (diagnostic) | 0.110 | 0.550 | 0.401 |
+| previous algorithm | 0.110 | 0.550 | 0.401 |
+| previous, no cap (diagnostic) | 0.110 | 0.550 | 0.401 |
+| §7 scorer | 0.130 | 0.650 | 0.416 |
 
 Best possible P@5 on these queries: 0.200 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
-The pool has 95 reports, so the newest-100 cap does not bite here and the current and
+The pool has 95 reports, so the newest-100 cap does not bite here and the previous and
 no-cap rows are identical. With so few queries, MRR is the most telling column.
 
 ### Synthetic test half by tag — SYNTHETIC
@@ -60,40 +73,44 @@ R@5 and MRR on the test queries that carry each tag. Tags on fewer than 5 test q
 The tags were designed alongside the planned scorer features (colour, brand, time window, location wording), so a
 gain on a tag here is optimistic. Check any such gain against the hand-written set.
 
-| Tag | Queries | keyword baseline R@5 | keyword baseline MRR | current matches() R@5 | current matches() MRR | current, no cap (diagnostic) R@5 | current, no cap (diagnostic) MRR |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| brand-alias | 2 | – | – | – | – | – | – |
-| brand-missing | 19 | 0.211 | 0.154 | 0.026 | 0.076 | 0.289 | 0.312 |
-| category-differs | 30 | 0.317 | 0.256 | 0.017 | 0.059 | 0.267 | 0.283 |
-| colour-conflict | 7 | 0.429 | 0.531 | 0.071 | 0.155 | 0.429 | 0.487 |
-| colour-missing | 6 | 0.167 | 0.093 | 0.167 | 0.211 | 0.500 | 0.400 |
-| found-before-window | 6 | 0.417 | 0.432 | 0.083 | 0.175 | 0.417 | 0.401 |
-| found-late | 7 | 0.286 | 0.321 | 0.000 | 0.051 | 0.000 | 0.039 |
-| hard-negatives | 27 | 0.259 | 0.212 | 0.056 | 0.104 | 0.222 | 0.295 |
-| location-wording-differs | 35 | 0.300 | 0.220 | 0.014 | 0.053 | 0.257 | 0.258 |
-| multi-relevant | 7 | 0.500 | 0.553 | 0.071 | 0.148 | 0.571 | 0.693 |
-| noun-synonym | 33 | 0.288 | 0.243 | 0.045 | 0.085 | 0.333 | 0.334 |
-| time-window | 16 | 0.313 | 0.210 | 0.000 | 0.013 | 0.313 | 0.242 |
-| typo | 13 | 0.346 | 0.239 | 0.000 | 0.027 | 0.308 | 0.342 |
-| vague-location | 8 | 0.375 | 0.328 | 0.000 | 0.023 | 0.500 | 0.336 |
+| Tag | Queries | keyword baseline R@5 | keyword baseline MRR | previous algorithm R@5 | previous algorithm MRR | previous, no cap (diagnostic) R@5 | previous, no cap (diagnostic) MRR | §7 scorer R@5 | §7 scorer MRR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| brand-alias | 2 | – | – | – | – | – | – | – | – |
+| brand-missing | 19 | 0.211 | 0.154 | 0.026 | 0.076 | 0.289 | 0.312 | 0.289 | 0.249 |
+| category-differs | 30 | 0.317 | 0.256 | 0.017 | 0.059 | 0.267 | 0.283 | 0.317 | 0.247 |
+| colour-conflict | 7 | 0.429 | 0.531 | 0.071 | 0.155 | 0.429 | 0.487 | 0.286 | 0.285 |
+| colour-missing | 6 | 0.167 | 0.093 | 0.167 | 0.211 | 0.500 | 0.400 | 0.500 | 0.379 |
+| found-before-window | 6 | 0.417 | 0.432 | 0.083 | 0.175 | 0.417 | 0.401 | 0.417 | 0.440 |
+| found-late | 7 | 0.286 | 0.321 | 0.000 | 0.051 | 0.000 | 0.039 | 0.357 | 0.131 |
+| hard-negatives | 27 | 0.259 | 0.212 | 0.056 | 0.104 | 0.222 | 0.295 | 0.519 | 0.367 |
+| location-wording-differs | 35 | 0.300 | 0.220 | 0.014 | 0.053 | 0.257 | 0.258 | 0.443 | 0.333 |
+| multi-relevant | 7 | 0.500 | 0.553 | 0.071 | 0.148 | 0.571 | 0.693 | 0.500 | 0.541 |
+| noun-synonym | 33 | 0.288 | 0.243 | 0.045 | 0.085 | 0.333 | 0.334 | 0.500 | 0.391 |
+| time-window | 16 | 0.313 | 0.210 | 0.000 | 0.013 | 0.313 | 0.242 | 0.438 | 0.278 |
+| typo | 13 | 0.346 | 0.239 | 0.000 | 0.027 | 0.308 | 0.342 | 0.500 | 0.348 |
+| vague-location | 8 | 0.375 | 0.328 | 0.000 | 0.023 | 0.500 | 0.336 | 0.500 | 0.356 |
 
 ### Scorer latency (ms per query)
 
 In-process scoring and ranking time for one query over the candidates the system scores, on the 40 synthetic
 test queries (2 warm-up passes, then 5 timed passes: 200 samples per cell).
-Database and HTTP time are not included. Pools above 300 add unlabelled synthetic distractors.
+Database and HTTP time are not included. Pools above 300 add unlabelled synthetic distractors. The §7 scorer
+tokenises every candidate and builds an IDF table per request, so its time grows linearly with the pool.
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 1.33 | 2.16 | 5.27 | 8.99 | 61.31 | 109.96 |
-| current matches() | 1.00 | 1.43 | 1.07 | 1.84 | 0.98 | 1.31 |
-| current, no cap (diagnostic) | 3.76 | 6.82 | 16.63 | 25.54 | 39.83 | 122.00 |
+| keyword baseline | 1.66 | 2.41 | 6.35 | 10.15 | 38.36 | 51.89 |
+| previous algorithm | 0.51 | 0.79 | 0.51 | 0.63 | 0.52 | 0.67 |
+| previous, no cap (diagnostic) | 1.88 | 2.74 | 7.32 | 10.07 | 41.43 | 53.43 |
+| §7 scorer | 4.22 | 6.10 | 15.29 | 20.65 | 89.96 | 106.67 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
-The current system scores only the 100 newest candidates, so its time stays flat as the pool grows; the
+The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
 database's ORDER BY createdAt DESC LIMIT 100 that picks them is not timed.
 
 ## Datasets
+
+**Both sets are frozen.** Any future change to either file must be explained in this section.
 
 **Synthetic** (`test/matching/data/synthetic.json`, frozen). Template-generated campus lost-and-found reports (seed 20261114). 80 LOST queries against 300 FOUND reports: relevant matches, hard negatives and distractors.
 95 relevant reports in all. Split 40/40 into tuning and test with the same seed.
@@ -110,7 +127,7 @@ database's ORDER BY createdAt DESC LIMIT 100 that picks them is not timed.
 
 Query tags: `brand-alias` 5, `brand-missing` 35, `category-differs` 56, `colour-conflict` 13, `colour-missing` 20, `found-before-window` 8, `found-late` 11, `hard-negatives` 55, `location-wording-differs` 65, `multi-relevant` 15, `noun-synonym` 66, `time-window` 28, `typo` 34, `vague-location` 16.
 
-**Hand-written** (`test/matching/data/human.json`). Hand-written campus lost-and-found reports in free-form wording, not produced by the generator: 20 LOST queries against 95 FOUND reports (h-f01 to h-f45 written with the queries, h-f46 to h-f95 added as distractors, several deliberately close to a query). Every query is held out (never used for tuning). 20 relevant reports.
+**Hand-written** (`test/matching/data/human.json`, frozen; intended credibility check, labels not yet reviewed by the project owner). Hand-written campus lost-and-found reports in free-form wording, not produced by the generator: 20 LOST queries against 95 FOUND reports (h-f01 to h-f45 written with the queries, h-f46 to h-f95 added as distractors, several deliberately close to a query). Every query is held out (never used for tuning). 20 relevant reports.
 Written separately from the generator in free-form wording, including abbreviations (LH-A), aliases (HP and
 Hewlett-Packard, Redmi and Xiaomi), colour clashes (a gold frame in a brown case), typos and a found date before the
 owner's window.
@@ -130,18 +147,23 @@ Query tags: `brand-alias` 2, `brand-missing` 9, `category-differs` 16, `colour-c
 ### Systems
 
 - **keyword baseline**: Shared distinct words (3+ letters) in title and description; ties newest first.
-- **current matches()**: Production algorithm at a105fd3: newest 100 candidates only, crude weights 35/30/20/15.
-- **current, no cap (diagnostic)**: The current scoring over every candidate, without the newest-100 cap: the fair comparison for scoring quality. Not a production system.
+- **previous algorithm**: The matches() algorithm before the §7 scorer (a105fd3 to 7e0063d): newest 100 candidates only, crude weights 35/30/20/15.
+- **previous, no cap (diagnostic)**: The previous scoring over every candidate, without the newest-100 cap: the fair comparison for scoring quality. Not a production system.
+- **§7 scorer**: Production scorer in src/lost-found/matching/match-scorer.ts: TF-IDF text 35, category 25, colour and brand 15, location words 15, time window 10; every candidate scored, top 20 returned.
 
 ## Limitations
 
 - **Not independent.** The synthetic set and the systems are written by the same author, and the noise tags were
   designed alongside the planned scorer features, so synthetic gains (per-tag gains above all) are optimistic. The
-  set was frozen before the new scorer was written.
+  set was frozen before the §7 scorer was written, and its weights are the production weights, not tuned on it.
 - **Independence in code.** The scorer in `src/` shares no colour, synonym or brand-alias lists with
   `test/matching/`; `src-independence.spec.ts` fails if anything in `src/` imports from it.
-- **The hand-written set is the credibility check**, but it has only 20 queries, so one query
-  moves its MRR by up to 0.050. Its labels are not yet reviewed.
+- **The hand-written set is the intended credibility check**, but it has only 20 queries, so one
+  query moves its MRR by up to 0.050. Its labels are not yet reviewed by the project owner.
+- **Location** is compared by shared words only. Different names for one place (LH-A and Lecture Hall A) do not
+  match; campus zones wait for the Campus normalisation decision.
+- **No synonym or alias lists** in the scorer (by design): noun synonyms and brand aliases (Redmi and Xiaomi) score
+  only through any other words the reports share.
 - One campus, all reports open at once, and no churn: real pools change while a report is open.
 - Latency covers in-process scoring only, on one machine.
 

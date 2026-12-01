@@ -155,13 +155,33 @@ describe('LostFoundService', () => {
     expect(reports.save).toHaveBeenCalledWith(expect.objectContaining({ status: LostFoundStatus.RESOLVED }));
   });
 
-  it('suggests opposite-type reports with a positive score and no reporter identifiers', async () => {
+  it('scores an identical opposite-type report 100 with a full breakdown and no reporter identifiers', async () => {
     const { service, reports } = setup();
-    reports.findOne.mockResolvedValue(report({ id: 'lost-1', type: LostFoundType.LOST, reporterId: 'user-1', title: 'Black water bottle' }));
-    reports.find.mockResolvedValue([report({ id: 'found-1', type: LostFoundType.FOUND, reporterId: 'user-2', title: 'Black water bottle' })]);
+    const same = { title: 'Black water bottle', color: 'black', brand: 'Milton' };
+    reports.findOne.mockResolvedValue(report({ id: 'lost-1', type: LostFoundType.LOST, reporterId: 'user-1', ...same }));
+    reports.find.mockResolvedValue([report({ id: 'found-1', type: LostFoundType.FOUND, reporterId: 'user-2', ...same })]);
     const matches = await service.matches('lost-1', 'user-1');
     expect(matches[0]).toMatchObject({ report: { id: 'found-1' }, score: 100 });
+    expect(matches[0].breakdown.map((b) => [b.signal, b.weight, b.points])).toEqual([
+      ['text', 35, 35], ['category', 25, 25], ['attributes', 15, 15], ['location', 15, 15], ['time', 10, 10],
+    ]);
+    expect(matches[0].reasons).toEqual(['Similar description keywords', 'Same category', 'Same colour and brand', 'Similar location', 'Dates overlap']);
     expect(matches[0].report).not.toHaveProperty('reporterId');
+  });
+
+  it('loads every open opposite-type candidate, drops the viewer own reports and returns at most 20', async () => {
+    const { service, reports } = setup();
+    reports.findOne.mockResolvedValue(report({ id: 'lost-1', type: LostFoundType.LOST, reporterId: 'user-1' }));
+    reports.find.mockResolvedValue([
+      ...Array.from({ length: 25 }, (_, i) => report({ id: `found-${i}`, reporterId: 'user-2' })),
+      report({ id: 'mine', reporterId: 'user-1' }),
+    ]);
+    const matches = await service.matches('lost-1', 'user-1');
+    const query = reports.find.mock.calls[0][0] as { where: unknown; take?: number };
+    expect(query.where).toEqual({ campus: 'North Campus', type: LostFoundType.FOUND, status: LostFoundStatus.OPEN });
+    expect(query.take).toBeUndefined();
+    expect(matches).toHaveLength(20);
+    expect(matches.map((m) => m.report.id)).not.toContain('mine');
   });
 });
 
