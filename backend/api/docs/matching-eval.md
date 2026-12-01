@@ -4,8 +4,8 @@
 >
 > **The synthetic results are measured on synthetic, template-generated data.** They show how the systems compare on
 > the noise the generator models, not how they perform on real campus reports. Its noise tags were designed alongside
-> the scorer features, so gains on those tags are optimistic. **The hand-written set is the intended credibility check,
-> labels not yet reviewed by the project owner** (see below).
+> the scorer features, so gains on those tags are optimistic. **The hand-written set is the credibility check**; its
+> relevance was reviewed by the project owner and Claude on 2026-11-15, after the §7 results were seen (see below).
 
 project.md §7 and §11: Precision@5, Recall@5 and Mean Reciprocal Rank against a keyword-only baseline, plus latency.
 
@@ -51,9 +51,12 @@ Best possible P@5 on these queries: 0.240 (most queries have one relevant report
 
 **Why the previous algorithm scores so low:** it only scores the 100 newest open reports, so once a campus has more than 100 open reports, older ones are never considered. This pool has 300: 19 of these queries' 48 relevant reports are among the newest 100, and 17 of 40 queries have at least one. The row measures that cap, not the quality of its scoring. **The no-cap row is the fair comparison for scoring quality.**
 
-### Hand-written set (20 queries): intended credibility check, labels not yet reviewed by the project owner
+### Hand-written set (20 queries): credibility check, relevance reviewed 2026-11-15
 
-Label status: DRAFT: all queries, reports and labels written by Claude, the coding assistant, including the distractors h-f46 to h-f95. Awaiting review or relabelling by the project owner; not yet human-reviewed.
+Label status: Queries and reports written by Claude; relevance reviewed jointly by the project owner and Claude on 2026-11-15.
+
+The review was held **after the §7 scorer results above had been seen**, so it is not blind to them. No label
+changed; see the review record under Datasets.
 
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
@@ -99,10 +102,10 @@ tokenises every candidate and builds an IDF table per request, so its time grows
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 1.66 | 2.41 | 6.35 | 10.15 | 38.36 | 51.89 |
-| previous algorithm | 0.51 | 0.79 | 0.51 | 0.63 | 0.52 | 0.67 |
-| previous, no cap (diagnostic) | 1.88 | 2.74 | 7.32 | 10.07 | 41.43 | 53.43 |
-| §7 scorer | 4.22 | 6.10 | 15.29 | 20.65 | 89.96 | 106.67 |
+| keyword baseline | 1.74 | 2.91 | 6.38 | 9.21 | 60.61 | 202.63 |
+| previous algorithm | 0.52 | 0.85 | 0.64 | 1.63 | 0.63 | 1.51 |
+| previous, no cap (diagnostic) | 3.86 | 18.49 | 9.52 | 21.39 | 43.18 | 56.26 |
+| §7 scorer | 4.21 | 6.45 | 17.51 | 27.50 | 98.08 | 138.27 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
 The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
@@ -127,12 +130,25 @@ database's ORDER BY createdAt DESC LIMIT 100 that picks them is not timed.
 
 Query tags: `brand-alias` 5, `brand-missing` 35, `category-differs` 56, `colour-conflict` 13, `colour-missing` 20, `found-before-window` 8, `found-late` 11, `hard-negatives` 55, `location-wording-differs` 65, `multi-relevant` 15, `noun-synonym` 66, `time-window` 28, `typo` 34, `vague-location` 16.
 
-**Hand-written** (`test/matching/data/human.json`, frozen; intended credibility check, labels not yet reviewed by the project owner). Hand-written campus lost-and-found reports in free-form wording, not produced by the generator: 20 LOST queries against 95 FOUND reports (h-f01 to h-f45 written with the queries, h-f46 to h-f95 added as distractors, several deliberately close to a query). Every query is held out (never used for tuning). 20 relevant reports.
+**Hand-written** (`test/matching/data/human.json`, frozen; credibility check, relevance reviewed 2026-11-15). Hand-written campus lost-and-found reports in free-form wording, not produced by the generator: 20 LOST queries against 95 FOUND reports (h-f01 to h-f45 written with the queries, h-f46 to h-f95 added as distractors, several deliberately close to a query). Every query is held out (never used for tuning). 20 relevant reports.
 Written separately from the generator in free-form wording, including abbreviations (LH-A), aliases (HP and
 Hewlett-Packard, Redmi and Xiaomi), colour clashes (a gold frame in a brown case), typos and a found date before the
 owner's window.
 
 Query tags: `brand-alias` 2, `brand-missing` 9, `category-differs` 16, `colour-conflict` 1, `found-before-window` 1, `hard-negatives` 18, `location-wording-differs` 20, `noun-synonym` 14, `time-window` 3, `typo` 1, `vague-location` 2.
+
+### Relevance review of the hand-written set (2026-11-15)
+
+Reviewed jointly by the project owner and Claude. **It took place after the §7 scorer results had been seen.**
+The only change to `human.json` is its `labelStatus` text; no query, report or label changed.
+
+- **Borderline candidates left out of the answer key:** h-q19: h-f38; h-q20: h-f40. Both stay non-relevant.
+- **Owner doubts kept as relevant:** h-q04, h-q07, h-q10, h-q11, h-q13, h-q15, h-q17 and h-q19. The doubts concern
+  claim proof (whether the finder could confirm ownership), not whether the reports describe the same item, so the
+  labelled answers stay relevant for matching.
+- **10 owner-proposed additions rejected for a hard conflict:**
+  - found 6 to 40 days before the loss: h-f47, h-f54, h-f56, h-f73, h-f94, h-f80;
+  - contradicting brand, item type or colour: h-f50, h-f78, h-f34, h-f84.
 
 ## Method
 
@@ -158,8 +174,8 @@ Query tags: `brand-alias` 2, `brand-missing` 9, `category-differs` 16, `colour-c
   set was frozen before the §7 scorer was written, and its weights are the production weights, not tuned on it.
 - **Independence in code.** The scorer in `src/` shares no colour, synonym or brand-alias lists with
   `test/matching/`; `src-independence.spec.ts` fails if anything in `src/` imports from it.
-- **The hand-written set is the intended credibility check**, but it has only 20 queries, so one
-  query moves its MRR by up to 0.050. Its labels are not yet reviewed by the project owner.
+- **The hand-written set is the credibility check**, but it has only 20 queries, so one
+  query moves its MRR by up to 0.050. Its relevance review came after the §7 results were seen.
 - **Location** is compared by shared words only. Different names for one place (LH-A and Lecture Hall A) do not
   match; campus zones wait for the Campus normalisation decision.
 - **No synonym or alias lists** in the scorer (by design): noun synonyms and brand aliases (Redmi and Xiaomi) score

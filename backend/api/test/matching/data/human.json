@@ -2,7 +2,7 @@
   "name": "human",
   "description": "Hand-written campus lost-and-found reports in free-form wording, not produced by the generator: 20 LOST queries against 95 FOUND reports (h-f01 to h-f45 written with the queries, h-f46 to h-f95 added as distractors, several deliberately close to a query). Every query is held out (never used for tuning).",
   "seed": null,
-  "labelStatus": "DRAFT: all queries, reports and labels written by Claude, the coding assistant, including the distractors h-f46 to h-f95. Awaiting review or relabelling by the project owner; not yet human-reviewed.",
+  "labelStatus": "Queries and reports written by Claude; relevance reviewed jointly by the project owner and Claude on 2026-11-15.",
   "pool": [
     { "id": "h-f01", "title": "Calculator found after exam", "description": "Scientific calculator left in Lecture Hall A after the morning exam. Gave it to the department office.", "category": "Electronics", "location": "Lecture Hall A", "itemDate": "2026-10-12", "itemDateTo": null, "color": "black", "brand": null, "createdAt": "2026-10-12T13:10:00.000Z" },
     { "id": "h-f02", "title": "Found Casio calculator", "description": "Casio calculator, grey, found in Lecture Hall B.", "category": "Calculator", "location": "Lecture Hall B", "itemDate": "2026-10-13", "itemDateTo": null, "color": "grey", "brand": "Casio", "createdAt": "2026-10-13T09:40:00.000Z" },
