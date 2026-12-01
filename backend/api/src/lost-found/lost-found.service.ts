@@ -177,7 +177,7 @@ export class LostFoundService {
       type: dto.type,
       title: cleanText(dto.title),
       description: dto.description.trim(),
-      category: cleanText(dto.category),
+      category: dto.category,
       location: cleanText(dto.location),
       itemDate,
       itemDateTo,

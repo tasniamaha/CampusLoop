@@ -211,7 +211,7 @@ describe('GET /admin/analytics', () => {
       return ds
         .query(
           `INSERT INTO lost_found_reports (id, reporterId, campus, type, title, description, category, location, itemDate, status)
-           VALUES (?, ?, ?, ?, 'Seeded', 'Seeded description', 'Misc', 'Hall', '2026-10-01', ?)`,
+           VALUES (?, ?, ?, ?, 'Seeded', 'Seeded description', 'other', 'Hall', '2026-10-01', ?)`,
           [id, owner.id, SEEDED, type, status],
         )
         .then(() => id);

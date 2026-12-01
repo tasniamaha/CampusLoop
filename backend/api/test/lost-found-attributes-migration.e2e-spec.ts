@@ -52,7 +52,7 @@ function insert(window: { from: string; to: string | null }) {
   insertedIds.push(id);
   return ds.query(
     `INSERT INTO lost_found_reports (id, reporterId, campus, type, title, description, category, location, itemDate, itemDateTo, color, brand)
-     VALUES (?, ?, 'lfa-mig', 'lost', 'Bottle', 'Steel bottle', 'Bottle', 'Library', ?, ?, 'blue', 'Milton')`,
+     VALUES (?, ?, 'lfa-mig', 'lost', 'Bottle', 'Steel bottle', 'bottles-containers', 'Library', ?, ?, 'blue', 'Milton')`,
     [id, userId, window.from, window.to],
   );
 }

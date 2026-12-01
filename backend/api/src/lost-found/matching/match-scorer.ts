@@ -5,7 +5,8 @@
 // Each candidate gets points per signal, out of these weights (total 100):
 //   text 35        TF-IDF cosine of title + description, IDF smoothed as ln((N+1)/(df+1)) + 1 over
 //                  the request's documents (the query plus every candidate)
-//   category 25    normalised exact match
+//   category 25    exact match on the fixed list (LOST_FOUND_CATEGORIES): full on a match, half
+//                  when either side is 'other' (unknown, like colour 'other'), 0 otherwise
 //   attributes 15  colour and brand, half each: full on a match, half when either side is
 //                  unknown, 0 on a conflict
 //   location 15    Dice overlap of significant location words; half when either side has none.
@@ -117,7 +118,11 @@ function textSignal(query: Vector, candidate: Vector): SignalResult {
 }
 
 function categorySignal(query: MatchableReport, candidate: MatchableReport): SignalResult {
-  return normaliseCategory(query.category) === normaliseCategory(candidate.category)
+  const [a, b] = [normaliseCategory(query.category), normaliseCategory(candidate.category)];
+  if (a === 'other' || b === 'other') {
+    return { points: MATCH_WEIGHTS.category / 2, explanation: 'Category is Other on at least one report' };
+  }
+  return a === b
     ? { points: MATCH_WEIGHTS.category, explanation: 'Same category', reason: 'Same category' }
     : { points: 0, explanation: 'Different categories' };
 }

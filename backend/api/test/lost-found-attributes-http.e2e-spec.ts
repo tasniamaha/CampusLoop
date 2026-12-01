@@ -32,7 +32,7 @@ const as = (method: 'get' | 'post', url: string, who?: Actor) => {
   return who ? req.set('Authorization', `Bearer ${who.token}`) : req;
 };
 const report = (type: 'lost' | 'found', extra: object = {}) => ({
-  type, title: 'Blue steel bottle', description: 'Steel water bottle with a dent', category: 'Bottle',
+  type, title: 'Blue steel bottle', description: 'Steel water bottle with a dent', category: 'bottles-containers',
   location: 'Central Library', itemDate: day(-3), ...extra,
 });
 

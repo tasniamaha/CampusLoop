@@ -38,7 +38,7 @@ const as = (method: 'get' | 'post' | 'patch', url: string, who?: Actor) => {
   return who ? req.set('Authorization', `Bearer ${who.token}`) : req;
 };
 const bottle = (type: 'lost' | 'found', extra: object = {}) => ({
-  type, title: 'Blue Milton steel bottle', description: 'Steel water bottle with a dent near the lid', category: 'Bottle',
+  type, title: 'Blue Milton steel bottle', description: 'Steel water bottle with a dent near the lid', category: 'bottles-containers',
   location: 'Central Library', itemDate: day(-3), color: 'blue', brand: 'Milton', ...extra,
 });
 
@@ -127,12 +127,12 @@ describe('lost-and-found matches', () => {
     };
     const old = await reports.save(reports.create({
       ...base, title: 'Blue Milton steel bottle', description: 'Steel water bottle with a dent near the lid',
-      category: 'Bottle', location: 'Central Library', itemDate: day(-3), color: 'blue', brand: 'Milton',
+      category: 'bottles-containers', location: 'Central Library', itemDate: day(-3), color: 'blue', brand: 'Milton',
     }));
     oldFoundId = old.id;
     await ds.query('UPDATE lost_found_reports SET createdAt = ? WHERE id = ?', [new Date(Date.now() - 60 * 86_400_000), old.id]);
     await reports.save(Array.from({ length: 105 }, (_, i) => reports.create({
-      ...base, title: `Umbrella ${i}`, description: 'Folding umbrella with a hook handle', category: 'Umbrella',
+      ...base, title: `Umbrella ${i}`, description: 'Folding umbrella with a hook handle', category: 'umbrellas',
       location: 'Gymnasium', itemDate: day(-40), color: 'red', brand: 'Cello',
     })));
   }, 60_000);

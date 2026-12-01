@@ -1,7 +1,7 @@
 import { Transform } from 'class-transformer';
 import { IsDateString, IsEnum, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { LostFoundType } from '../entities/lost-found-report.entity.js';
-import { LOST_FOUND_COLORS } from '../lost-found-attributes.js';
+import { LOST_FOUND_CATEGORIES, LOST_FOUND_COLORS } from '../lost-found-attributes.js';
 
 const lowerTrimmed = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
 /** A blank optional text field counts as not given. */
@@ -22,9 +22,9 @@ export class CreateLostFoundReportDto {
   @MaxLength(3000)
   description!: string;
 
-  @IsString()
-  @MinLength(2)
-  @MaxLength(80)
+  /** One of LOST_FOUND_CATEGORIES; case and surrounding spaces are ignored. */
+  @Transform(lowerTrimmed)
+  @IsIn(LOST_FOUND_CATEGORIES)
   category!: string;
 
   @IsString()

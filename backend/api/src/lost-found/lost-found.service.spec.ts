@@ -9,7 +9,7 @@ const user = { id: 'user-1', campus: 'North Campus' };
 const report = (overrides: Partial<LostFoundReport> = {}): LostFoundReport => ({
   id: 'report-1', reporterId: 'user-2', campus: 'North Campus', type: LostFoundType.FOUND,
   title: 'Black water bottle', description: 'Black metal bottle with silver lid',
-  category: 'Bottle', location: 'Library', itemDate: '2026-10-15', itemDateTo: null, color: null, brand: null, imageUrl: null,
+  category: 'bottles-containers', legacyCategory: null, location: 'Library', itemDate: '2026-10-15', itemDateTo: null, color: null, brand: null, imageUrl: null,
   status: LostFoundStatus.OPEN, resolvedAt: null, createdAt: new Date('2026-10-15T10:00:00Z'),
   updatedAt: new Date('2026-10-15T10:00:00Z'), ...overrides,
 });
@@ -49,12 +49,12 @@ describe('LostFoundService', () => {
     const { service, reports } = setup();
     reports.save.mockImplementation(async (value: Partial<LostFoundReport>) => ({ ...value, id: 'new-id' }));
     const result = await service.create('user-1', {
-      type: LostFoundType.LOST, title: '  Laptop  ', description: ' silver laptop ', category: ' Electronics ',
+      type: LostFoundType.LOST, title: '  Laptop  ', description: ' silver laptop ', category: 'electronics',
       location: ' Main hall ', itemDate: '2026-10-15',
     });
     expect(reports.create).toHaveBeenCalledWith(expect.objectContaining({
       reporterId: 'user-1', campus: 'North Campus', title: 'Laptop', description: 'silver laptop',
-      category: 'Electronics', location: 'Main hall', status: LostFoundStatus.OPEN,
+      category: 'electronics', location: 'Main hall', status: LostFoundStatus.OPEN,
     }));
     expect(result).not.toHaveProperty('reporterId');
   });
@@ -63,7 +63,7 @@ describe('LostFoundService', () => {
     const { service, reports } = setup();
     reports.save.mockImplementation(async (value: Partial<LostFoundReport>) => ({ ...value, id: 'new-id' }));
     const result = await service.create('user-1', {
-      type: LostFoundType.LOST, title: 'Bottle', description: 'Steel bottle', category: 'Bottle',
+      type: LostFoundType.LOST, title: 'Bottle', description: 'Steel bottle', category: 'bottles-containers',
       location: 'Library', itemDate: '2026-10-13', itemDateTo: '2026-10-15', color: 'blue', brand: 'Milton',
     });
     expect(reports.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -75,7 +75,7 @@ describe('LostFoundService', () => {
   it('stores missing attributes as null', async () => {
     const { service, reports } = setup();
     await service.create('user-1', {
-      type: LostFoundType.FOUND, title: 'Bottle', description: 'Steel bottle', category: 'Bottle',
+      type: LostFoundType.FOUND, title: 'Bottle', description: 'Steel bottle', category: 'bottles-containers',
       location: 'Library', itemDate: '2026-10-13',
     });
     expect(reports.create).toHaveBeenCalledWith(expect.objectContaining({ itemDateTo: null, color: null, brand: null }));
@@ -84,7 +84,7 @@ describe('LostFoundService', () => {
   it('rejects future dates', async () => {
     const { service } = setup();
     await expect(service.create('user-1', {
-      type: LostFoundType.LOST, title: 'Laptop', description: 'Silver laptop', category: 'Electronics',
+      type: LostFoundType.LOST, title: 'Laptop', description: 'Silver laptop', category: 'electronics',
       location: 'Main hall', itemDate: '2999-01-01',
     })).rejects.toThrow('Item date cannot be in the future');
   });

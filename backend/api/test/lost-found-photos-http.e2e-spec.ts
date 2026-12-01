@@ -67,7 +67,7 @@ async function makeUser(label: string, opts: { role?: UserRole; campus?: string;
 
 async function createReport(who: Actor, type: 'lost' | 'found', title = 'Blue water bottle'): Promise<ReportBody> {
   const res = await as('post', '/lost-found', who)
-    .send({ type, title, description: `${title} with a dented lid`, category: 'Bottle', location: 'Library', itemDate: '2026-10-01' })
+    .send({ type, title, description: `${title} with a dented lid`, category: 'bottles-containers', location: 'Library', itemDate: '2026-10-01' })
     .expect(201);
   return res.body as ReportBody;
 }
@@ -216,7 +216,7 @@ describe('upload', () => {
 
   it('no longer accepts imageUrl on create', async () => {
     await as('post', '/lost-found', owner)
-      .send({ type: 'lost', title: 'Keys', description: 'Keys on a ring', category: 'Keys', location: 'Gym', itemDate: '2026-10-01', imageUrl: 'https://example.com/k.jpg' })
+      .send({ type: 'lost', title: 'Keys', description: 'Keys on a ring', category: 'keys', location: 'Gym', itemDate: '2026-10-01', imageUrl: 'https://example.com/k.jpg' })
       .expect(400);
   });
 });

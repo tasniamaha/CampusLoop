@@ -59,7 +59,7 @@ beforeAll(async () => {
   );
   await ds.query(
     `INSERT INTO lost_found_reports (id, reporterId, campus, type, title, description, category, location, itemDate, imageUrl)
-     VALUES (?, ?, 'lfp-mig', 'found', 'Legacy', 'Legacy report', 'Misc', 'Hall', '2026-10-01', 'https://example.com/legacy.jpg')`,
+     VALUES (?, ?, 'lfp-mig', 'found', 'Legacy', 'Legacy report', 'other', 'Hall', '2026-10-01', 'https://example.com/legacy.jpg')`,
     [reportId, userId],
   );
 }, 60_000);

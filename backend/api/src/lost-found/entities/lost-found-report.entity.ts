@@ -41,8 +41,16 @@ export class LostFoundReport {
   @Column({ type: 'text' })
   description!: string;
 
-  @Column({ type: 'varchar', length: 80 })
+  /** One of LOST_FOUND_CATEGORIES (CHK_lost_found_category). */
+  @Column({ type: 'varchar', length: 30 })
   category!: string;
+
+  /**
+   * The free-text category a report had before the fixed list (migration 1793900000000), or null
+   * for reports created since. Never returned by the API and not loaded by default.
+   */
+  @Column({ type: 'varchar', length: 80, nullable: true, select: false })
+  legacyCategory!: string | null;
 
   @Column({ type: 'varchar', length: 180 })
   location!: string;

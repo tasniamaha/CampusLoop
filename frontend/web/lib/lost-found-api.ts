@@ -71,6 +71,26 @@ export const COLORS = [
 ] as const;
 export const MAX_WINDOW_DAYS = 30;
 
+/** The categories the API accepts (LOST_FOUND_CATEGORIES in the backend), with their form labels. */
+export const CATEGORIES = [
+  { value: 'electronics', label: 'Electronics' },
+  { value: 'id-cards', label: 'ID and cards' },
+  { value: 'keys', label: 'Keys' },
+  { value: 'wallets', label: 'Wallets and purses' },
+  { value: 'bags', label: 'Bags' },
+  { value: 'clothing', label: 'Clothing' },
+  { value: 'eyewear', label: 'Glasses and sunglasses' },
+  { value: 'watches-jewellery', label: 'Watches and jewellery' },
+  { value: 'bottles-containers', label: 'Bottles and lunch boxes' },
+  { value: 'books-stationery', label: 'Books and stationery' },
+  { value: 'documents', label: 'Documents' },
+  { value: 'umbrellas', label: 'Umbrellas' },
+  { value: 'other', label: 'Other' },
+] as const;
+const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
+/** The form label for a category value; an unknown value is shown as it is. */
+export const categoryLabel = (value: string) => CATEGORY_LABELS[value] ?? value;
+
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** "2026-10-01", or "2026-10-01 to 2026-10-03" for a time window. */
@@ -81,7 +101,7 @@ export function itemDates(report: Pick<Report, 'itemDate' | 'itemDateTo'>): stri
 
 /** The short line under a report title: category, colour, brand, location and dates. */
 export function reportMeta(report: Pick<Report, 'category' | 'color' | 'brand' | 'location' | 'itemDate' | 'itemDateTo'>): string {
-  return [report.category, report.color && capitalise(report.color), report.brand, report.location, itemDates(report)]
+  return [categoryLabel(report.category), report.color && capitalise(report.color), report.brand, report.location, itemDates(report)]
     .filter(Boolean)
     .join(' · ');
 }

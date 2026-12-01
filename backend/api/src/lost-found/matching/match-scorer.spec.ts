@@ -3,7 +3,7 @@ import { MATCH_LIMIT, MATCH_WEIGHTS, rankMatches, scoreCandidates, type Matchabl
 
 const base: MatchableReport = {
   id: 'lost', type: 'lost', title: 'Lost water bottle', description: 'Steel bottle with a dent on the lid',
-  category: 'Bottle', location: 'Central Library', itemDate: '2026-10-10', itemDateTo: null,
+  category: 'bottles-containers', location: 'Central Library', itemDate: '2026-10-10', itemDateTo: null,
   color: null, brand: null, createdAt: '2026-10-10T12:00:00Z',
 };
 const found = (overrides: Partial<MatchableReport> = {}): MatchableReport => ({
@@ -20,7 +20,7 @@ describe('match scorer', () => {
   });
 
   it('reports one breakdown entry per signal whose points add up to the score', () => {
-    const [match] = scoreCandidates(base, [found({ color: 'blue', category: 'Bottles', location: 'library entrance' })]);
+    const [match] = scoreCandidates(base, [found({ color: 'blue', category: 'bags', location: 'library entrance' })]);
     expect(match.breakdown.map((b) => b.signal)).toEqual(['text', 'category', 'attributes', 'location', 'time']);
     for (const b of match.breakdown) {
       expect(b.points).toBeGreaterThanOrEqual(0);
@@ -53,9 +53,15 @@ describe('match scorer', () => {
     });
   });
 
-  it('matches categories after trimming, case and spacing', () => {
-    expect(signal(base, found({ category: '  bottle ' }), 'category').points).toBe(25);
-    expect(signal(base, found({ category: 'Electronics' }), 'category').points).toBe(0);
+  it('gives full points for the same list category and 0 for a different one, ignoring case and spaces', () => {
+    expect(signal(base, found({ category: ' Bottles-Containers ' }), 'category')).toMatchObject({ points: 25, explanation: 'Same category' });
+    expect(signal(base, found({ category: 'electronics' }), 'category')).toMatchObject({ points: 0, explanation: 'Different categories' });
+  });
+
+  it('treats the category "other" on either side as unknown: half points', () => {
+    expect(signal(base, found({ category: 'other' }), 'category')).toMatchObject({ points: 12.5, explanation: 'Category is Other on at least one report' });
+    expect(signal({ ...base, category: 'other' }, found(), 'category').points).toBe(12.5);
+    expect(signal({ ...base, category: 'other' }, found({ category: 'other' }), 'category').points).toBe(12.5);
   });
 
   describe('attributes', () => {
@@ -135,7 +141,7 @@ describe('match scorer', () => {
 
     it('drops candidates that score 0', () => {
       const nothing = found({
-        title: 'Umbrella', description: 'Folding', category: 'Other', location: 'Gymnasium',
+        title: 'Umbrella', description: 'Folding', category: 'umbrellas', location: 'Gymnasium',
         itemDate: '2026-09-01', color: 'red', brand: 'Cello',
       });
       expect(rankMatches({ ...base, color: 'blue', brand: 'Milton' }, [nothing])).toEqual([]);

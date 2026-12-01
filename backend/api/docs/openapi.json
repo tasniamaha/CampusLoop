@@ -3118,8 +3118,21 @@
           },
           "category": {
             "type": "string",
-            "minLength": 2,
-            "maxLength": 80
+            "enum": [
+              "electronics",
+              "id-cards",
+              "keys",
+              "wallets",
+              "bags",
+              "clothing",
+              "eyewear",
+              "watches-jewellery",
+              "bottles-containers",
+              "books-stationery",
+              "documents",
+              "umbrellas",
+              "other"
+            ]
           },
           "location": {
             "type": "string",

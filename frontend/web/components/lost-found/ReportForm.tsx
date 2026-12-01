@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import PhotoDropzone, { preparePhotos, releasePhotos, type PendingPhoto } from '../PhotoDropzone';
-import { COLORS, createReport, MAX_WINDOW_DAYS, uploadPhoto, type LostFoundType } from '../../lib/lost-found-api';
+import { CATEGORIES, COLORS, createReport, MAX_WINDOW_DAYS, uploadPhoto, type LostFoundType } from '../../lib/lost-found-api';
 
 const addDays = (day: string, days: number) => {
   const date = new Date(`${day}T00:00:00Z`);
@@ -156,7 +156,10 @@ export default function ReportForm() {
           <input required minLength={2} maxLength={150} value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
         </label>
         <label className="text-sm font-medium">Category
-          <input required minLength={2} maxLength={80} placeholder="e.g. Electronics, ID card, Bag" value={category} onChange={(e) => setCategory(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          <select required value={category} onChange={(e) => setCategory(e.target.value)} className="mt-1 block w-full rounded-lg border p-2">
+            <option value="" disabled>Choose a category</option>
+            {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
         </label>
         <label className="text-sm font-medium">Location
           <input required minLength={2} maxLength={180} placeholder="General campus location; avoid private details" value={location} onChange={(e) => setLocation(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" />

@@ -71,7 +71,7 @@ async function makeUser(label: string, opts: { role?: UserRole; campus?: string 
 
 async function createReport(who: Actor, type: 'lost' | 'found', title: string): Promise<{ id: string }> {
   const res = await as('post', '/lost-found', who)
-    .send({ type, title, description: `${title}, left near the entrance`, category: 'Electronics', location: 'Library', itemDate: '2026-10-01' })
+    .send({ type, title, description: `${title}, left near the entrance`, category: 'electronics', location: 'Library', itemDate: '2026-10-01' })
     .expect(201);
   return res.body as { id: string };
 }

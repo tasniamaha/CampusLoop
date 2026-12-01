@@ -5,7 +5,7 @@ import { validate } from 'class-validator';
 import { CreateLostFoundReportDto } from './create-lost-found-report.dto.js';
 
 const base = {
-  type: 'lost', title: 'Blue bottle', description: 'Steel bottle with a dent', category: 'Bottle',
+  type: 'lost', title: 'Blue bottle', description: 'Steel bottle with a dent', category: 'bottles-containers',
   location: 'Library', itemDate: '2026-10-15',
 };
 const parse = async (extra: object) => {
@@ -28,6 +28,17 @@ describe('CreateLostFoundReportDto attributes', () => {
 
   it.each(['navy', 'light blue', '', 7])('rejects colour %j', async (color) => {
     expect((await parse({ color })).errors.map((e) => e.property)).toEqual(['color']);
+  });
+
+  it('accepts a category from the fixed list, ignoring case and spaces', async () => {
+    const { dto, errors } = await parse({ category: ' Bottles-Containers ' });
+    expect(errors).toEqual([]);
+    expect(dto.category).toBe('bottles-containers');
+    expect((await parse({ category: 'umbrellas' })).errors).toEqual([]);
+  });
+
+  it.each(['Bottle', 'Personal items', 'phones', '', undefined, 7])('rejects category %j', async (category) => {
+    expect((await parse({ category })).errors.map((e) => e.property)).toEqual(['category']);
   });
 
   it('trims the brand and treats a blank one as not given', async () => {

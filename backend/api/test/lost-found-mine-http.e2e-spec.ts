@@ -57,7 +57,7 @@ async function makeUser(label: string): Promise<Actor> {
 
 async function createReport(who: Actor, type: 'lost' | 'found', title: string): Promise<{ id: string }> {
   const res = await as('post', '/lost-found', who)
-    .send({ type, title, description: `${title}, left near the entrance`, category: 'Misc', location: 'Library', itemDate: '2026-10-01' })
+    .send({ type, title, description: `${title}, left near the entrance`, category: 'other', location: 'Library', itemDate: '2026-10-01' })
     .expect(201);
   return res.body as { id: string };
 }
@@ -68,7 +68,7 @@ const claim = async (who: Actor, reportId: string) =>
 /** Bulk-inserts reports straight into the DB (the API's create throttle would make 100+ slow). */
 async function seedReports(reporterId: string, count: number, type: 'lost' | 'found' = 'lost'): Promise<string[]> {
   const ids = Array.from({ length: count }, () => randomUUID());
-  const rows = ids.map(() => `(?, ?, ?, '${type}', 'Seeded item', 'Seeded description', 'Misc', 'Hall', '2026-10-01')`).join(',');
+  const rows = ids.map(() => `(?, ?, ?, '${type}', 'Seeded item', 'Seeded description', 'other', 'Hall', '2026-10-01')`).join(',');
   await ds.query(
     `INSERT INTO lost_found_reports (id, reporterId, campus, type, title, description, category, location, itemDate) VALUES ${rows}`,
     ids.flatMap((id) => [id, reporterId, CAMPUS]),

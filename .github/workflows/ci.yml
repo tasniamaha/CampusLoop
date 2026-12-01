@@ -126,6 +126,8 @@ jobs:
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-photos-migration.e2e-spec.ts
       - name: Lost-and-found attribute migration tests (restores schema)
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-attributes-migration.e2e-spec.ts
+      - name: Lost-and-found category list migration tests (restores schema)
+        run: npx vitest run --config vitest.config.e2e.ts test/lost-found-category-migration.e2e-spec.ts
       - name: Review migration tests (runs last, restores schema)
         run: npx vitest run --config vitest.config.e2e.ts test/review-migrations.e2e-spec.ts
   frontend:
