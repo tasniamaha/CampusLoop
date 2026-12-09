@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MATCH_LIMIT, MATCH_WEIGHTS, rankMatches, scoreCandidates, signalFractions, timeFraction, type MatchableReport,
+  isStrongMatch, MATCH_LIMIT, MATCH_WEIGHTS, MIN_MATCH_SCORE, rankMatches, scoreCandidates, signalFractions, timeFraction,
+  type MatchableReport,
 } from './match-scorer.js';
 
 const base: MatchableReport = {
@@ -30,6 +31,35 @@ describe('match scorer', () => {
     }
     const sum = match.breakdown.reduce((total, b) => total + b.points, 0);
     expect(Math.abs(sum - match.score)).toBeLessThanOrEqual(1);
+  });
+
+  describe('strong (display threshold)', () => {
+    it('is 31, and flags exactly the scores at or above it', () => {
+      expect(MIN_MATCH_SCORE).toBe(31);
+      expect(isStrongMatch(30)).toBe(false);
+      expect(isStrongMatch(31)).toBe(true);
+      expect(isStrongMatch(32)).toBe(true);
+    });
+
+    it('scoreCandidates sets strong from the rounded score', () => {
+      const candidates = [
+        found(),
+        found({ title: 'Umbrella', description: 'Black umbrella', category: 'umbrellas', location: 'Gym', itemDate: '2026-09-01' }),
+      ];
+      for (const match of scoreCandidates(base, candidates)) expect(match.strong).toBe(match.score >= MIN_MATCH_SCORE);
+    });
+
+    it('rankMatches still returns weak matches (score 1 to 30) and drops only score 0', () => {
+      // Nothing in common but unknown colour and brand (half of the attribute points): above 0, under 31.
+      const weak = found({
+        id: 'weak', title: 'Umbrella', description: 'Black umbrella', category: 'umbrellas', location: 'Gym', itemDate: '2026-09-01',
+      });
+      const [match] = rankMatches(base, [weak]);
+      expect(match.candidate.id).toBe('weak');
+      expect(match.score).toBeGreaterThan(0);
+      expect(match.score).toBeLessThan(MIN_MATCH_SCORE);
+      expect(match.strong).toBe(false);
+    });
   });
 
   describe('signalFractions', () => {

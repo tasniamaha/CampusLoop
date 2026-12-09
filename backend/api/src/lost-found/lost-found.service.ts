@@ -309,7 +309,7 @@ export class LostFoundService {
     const ranked = rankMatches(report, eligible, MATCH_LIMIT);
     // Matching a LOST report surfaces FOUND reports: their photos must stay hidden here too.
     const responses = await this.withPhotos(ranked.map((match) => match.candidate), viewer);
-    return ranked.map(({ score, reasons, breakdown }, i) => ({ report: responses[i], score, reasons, breakdown }));
+    return ranked.map(({ score, strong, reasons, breakdown }, i) => ({ report: responses[i], score, strong, reasons, breakdown }));
   }
 
   /**

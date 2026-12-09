@@ -30,7 +30,7 @@ const userIds: string[] = [];
 type Actor = { id: string; token: string; ip: string };
 type ReportBody = { id: string; imageUrl: string | null; photos: unknown[] };
 type Breakdown = { signal: string; weight: number; points: number; explanation: string };
-type MatchBody = { report: ReportBody & Record<string, unknown>; score: number; reasons: string[]; breakdown: Breakdown[] };
+type MatchBody = { report: ReportBody & Record<string, unknown>; score: number; strong: boolean; reasons: string[]; breakdown: Breakdown[] };
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const as = (method: 'get' | 'post' | 'patch', url: string, who?: Actor) => {
@@ -148,9 +148,12 @@ describe('lost-and-found matches', () => {
         ['text', 35], ['category', 25], ['attributes', 15], ['location', 15], ['time', 10],
       ]);
       expect(match.report).not.toHaveProperty('reporterId');
+      // Display threshold, not a filter: weaker matches are returned too, flagged strong: false.
+      expect(match.strong).toBe(match.score >= 31);
     }
     const top = matches.find((m) => m.report.id === found.id)!;
     expect(top.score).toBe(100);
+    expect(top.strong).toBe(true);
     expect(top.reasons).toContain('Same colour and brand');
     expect(top.breakdown.find((b) => b.signal === 'attributes')!.explanation).toBe('Both blue; both Milton');
   });

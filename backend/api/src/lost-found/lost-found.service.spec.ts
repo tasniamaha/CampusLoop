@@ -286,7 +286,7 @@ describe('LostFoundService', () => {
     reports.findOne.mockResolvedValue(report({ id: 'lost-1', type: LostFoundType.LOST, reporterId: 'user-1', ...same }));
     reports.find.mockResolvedValue([report({ id: 'found-1', type: LostFoundType.FOUND, reporterId: 'user-2', ...same })]);
     const matches = await service.matches('lost-1', 'user-1');
-    expect(matches[0]).toMatchObject({ report: { id: 'found-1' }, score: 100 });
+    expect(matches[0]).toMatchObject({ report: { id: 'found-1' }, score: 100, strong: true });
     expect(matches[0].breakdown.map((b) => [b.signal, b.weight, b.points])).toEqual([
       ['text', 35, 35], ['category', 25, 25], ['attributes', 15, 15], ['location', 15, 15], ['time', 10, 10],
     ]);

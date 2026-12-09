@@ -26,6 +26,15 @@ export const MATCH_LIMIT = 20;
 /** A found date this many days or more after the lost window ends earns no time points. */
 export const TIME_DECAY_DAYS = 7;
 
+/**
+ * A DISPLAY threshold, not a filter: matches scoring at least this are flagged `strong` and shown
+ * as likely matches; weaker ones are still returned (project.md §12). Chosen by the rule in
+ * docs/matching-eval.md (Minimum score).
+ */
+export const MIN_MATCH_SCORE = 31;
+
+export const isStrongMatch = (score: number) => score >= MIN_MATCH_SCORE;
+
 const DAY_MS = 86_400_000;
 const QUOTED_TERMS = 3;
 
@@ -47,7 +56,8 @@ export type MatchableReport = {
 };
 
 export type MatchBreakdown = { signal: MatchSignal; weight: number; points: number; explanation: string };
-export type ScoredMatch<T> = { candidate: T; score: number; reasons: string[]; breakdown: MatchBreakdown[] };
+/** strong: score >= MIN_MATCH_SCORE (display only; weaker matches are returned too). */
+export type ScoredMatch<T> = { candidate: T; score: number; strong: boolean; reasons: string[]; breakdown: MatchBreakdown[] };
 
 /** How the found date relates to the lost window. */
 export type TimeRelation = { kind: 'before' } | { kind: 'overlap' } | { kind: 'after'; gap: number };
@@ -276,9 +286,11 @@ export function scoreCandidates<T extends MatchableReport>(query: MatchableRepor
   return analyse(query, candidates).map(({ signals }, i) => {
     const points = signals.map(([signal, result]) => MATCH_WEIGHTS[signal] * result.fraction);
     const total = points.reduce((sum, value) => sum + value, 0);
+    const score = Math.round(total);
     return {
       candidate: candidates[i],
-      score: Math.round(total),
+      score,
+      strong: isStrongMatch(score),
       reasons: signals.flatMap(([, result]) => (result.reason ? [result.reason] : [])),
       breakdown: signals.map(([signal, result], j) => ({
         signal, weight: MATCH_WEIGHTS[signal], points: round2(points[j]), explanation: result.explanation,

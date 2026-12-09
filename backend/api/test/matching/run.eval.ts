@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { MIN_MATCH_SCORE } from '../../src/lost-found/matching/match-scorer.js';
 import { applyCategoryMap, humanOverride, syntheticOverride, type CategoryChange } from './category-map.js';
 import { generateDistractors, generateSyntheticWithKinds, SYNTHETIC_SEED } from './generate-synthetic.js';
 import {
@@ -129,6 +130,14 @@ it('writes docs/matching-eval.md', () => {
   const productionPlace = searched.findIndex((r) => sameConfig(r.config, PRODUCTION)) + 1;
   const nearBest = searched.filter((r) => best.tuning.mrr - r.tuning.mrr <= 0.025 + 1e-12).length;
   const bestPerVariant = TIME_VARIANTS.map((days) => searched.find((r) => r.config.decayDays === days)!);
+  const [prodTest, bestTest] = [summarise(grid.testB, PRODUCTION), summarise(grid.testB, best.config)];
+  const [prodHuman, bestHuman] = [summarise(grid.human, PRODUCTION), summarise(grid.human, best.config)];
+  const signed = (value: number) => `${value >= 0 ? '+' : ''}${f3(value)}`;
+  const spread = (values: number[]) => `${Math.min(...values)}–${Math.max(...values)}`;
+  const topCategory = spread(searched.slice(0, 10).map((r) => r.config.weights.category));
+  const topTime = spread(searched.slice(0, 10).map((r) => r.config.weights.time));
+  const lowerCategory = searched.slice(0, 10).filter((r) => r.config.weights.category < PRODUCTION.weights.category).length;
+  const higherTime = searched.slice(0, 10).filter((r) => r.config.weights.time > PRODUCTION.weights.time).length;
   const gridRow = (label: string, config: Config) => {
     const [tu, te, hu] = [summarise(grid.tuneB, config), summarise(grid.testB, config), summarise(grid.human, config)];
     return row([label, describeConfig(config), f3(tu.r5), f3(tu.mrr), f3(te.r5), f3(te.mrr), f3(hu.r5), f3(hu.mrr)]);
@@ -338,6 +347,12 @@ it('writes docs/matching-eval.md', () => {
     'Synthetic columns use (b), the upper bound. With 40 test and 20 hand-written queries, a difference under about',
     '0.025 (test) or 0.050 (hand-written) MRR is one query.',
     '',
+    `**Decision (2026-12-09, by the project owner, after seeing these results): production weights 35/25/15/15/10 are`,
+    `kept.** Tuning on the synthetic tuning half did not transfer to the held-out sets: on the test half the best tuned`,
+    `configuration changes R@5 by ${signed(bestTest.r5 - prodTest.r5)} and MRR by ${signed(bestTest.mrr - prodTest.mrr)}; on the hand-written set MRR changes by`,
+    `${signed(bestHuman.mrr - prodHuman.mrr)}, ${Math.abs(bestHuman.mrr - prodHuman.mrr) <= 1 / human.queries.length ? 'within one query' : 'more than one query'}. The clearest pattern in the top 10: ${lowerCategory} of 10 give`,
+    `category less weight than production's ${PRODUCTION.weights.category} (range ${topCategory}), and ${higherTime} of 10 give time more than its ${PRODUCTION.weights.time} (range ${topTime}).`,
+    '',
     '**Top 10 on the tuning half** (tuning results only; the test half and hand-written set are not looked at for these):',
     '',
     row(['#', 'Configuration', 'P@5', 'R@5', 'MRR']),
@@ -375,6 +390,15 @@ it('writes docs/matching-eval.md', () => {
     dropped('Synthetic test (b)', grid.testB),
     dropped('Synthetic test (a)', grid.testA),
     dropped('Hand-written', grid.human),
+    '',
+    `**Decision (2026-12-09, by the project owner, after seeing the held-out results):** the rule chose ${chosenThreshold}, but`,
+    `held-out test (a) has ${droppedRelevant(grid.testA, PRODUCTION, chosenThreshold).length} relevant reports below it, and real reports will be noisier than (a). So it ships as a`,
+    '**display threshold, not a filter**: the API still returns up to 20 candidates scoring above 0, each flagged',
+    '`strong` when its score reaches the threshold; the UI shows strong ones as "Likely matches" and the rest behind',
+    '"Show N weaker matches" (project.md §12).',
+    MIN_MATCH_SCORE === chosenThreshold
+      ? `Production uses \`MIN_MATCH_SCORE = ${MIN_MATCH_SCORE}\`, the value this rule chose.`
+      : `**Mismatch:** production uses \`MIN_MATCH_SCORE = ${MIN_MATCH_SCORE}\`, but this run of the rule chose ${chosenThreshold}. Review before relying on either.`,
     '',
     '## Datasets',
     '',

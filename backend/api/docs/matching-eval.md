@@ -132,10 +132,10 @@ tokenises every candidate and builds an IDF table per request, so its time grows
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 1.02 | 1.42 | 3.82 | 5.07 | 36.53 | 53.59 |
-| previous algorithm | 0.61 | 1.02 | 0.69 | 1.01 | 0.69 | 0.96 |
-| previous, no cap (diagnostic) | 2.29 | 3.28 | 8.43 | 10.83 | 49.82 | 62.61 |
-| §7 scorer | 5.19 | 6.59 | 19.46 | 23.30 | 106.21 | 127.73 |
+| keyword baseline | 1.14 | 2.71 | 4.01 | 5.30 | 42.17 | 55.81 |
+| previous algorithm | 0.69 | 0.99 | 0.68 | 1.04 | 0.65 | 0.98 |
+| previous, no cap (diagnostic) | 2.26 | 3.23 | 8.24 | 10.92 | 51.54 | 65.11 |
+| §7 scorer | 5.25 | 6.98 | 19.45 | 23.52 | 54.67 | 109.95 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
 The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
@@ -164,6 +164,12 @@ test half and the hand-written set are scored only for the one configuration the
 
 Synthetic columns use (b), the upper bound. With 40 test and 20 hand-written queries, a difference under about
 0.025 (test) or 0.050 (hand-written) MRR is one query.
+
+**Decision (2026-12-09, by the project owner, after seeing these results): production weights 35/25/15/15/10 are
+kept.** Tuning on the synthetic tuning half did not transfer to the held-out sets: on the test half the best tuned
+configuration changes R@5 by -0.050 and MRR by +0.046; on the hand-written set MRR changes by
++0.017, within one query. The clearest pattern in the top 10: 9 of 10 give
+category less weight than production's 25 (range 10–25), and 10 of 10 give time more than its 10 (range 15–20).
 
 **Top 10 on the tuning half** (tuning results only; the test half and hand-written set are not looked at for these):
 
@@ -213,6 +219,13 @@ Relevant reports the threshold would hide (score below 31):
 - Synthetic test (b): none.
 - Synthetic test (a): q-049 → f-034 (score 30); q-070 → f-179 (score 27); q-076 → f-293 (score 30).
 - Hand-written: none.
+
+**Decision (2026-12-09, by the project owner, after seeing the held-out results):** the rule chose 31, but
+held-out test (a) has 3 relevant reports below it, and real reports will be noisier than (a). So it ships as a
+**display threshold, not a filter**: the API still returns up to 20 candidates scoring above 0, each flagged
+`strong` when its score reaches the threshold; the UI shows strong ones as "Likely matches" and the rest behind
+"Show N weaker matches" (project.md §12).
+Production uses `MIN_MATCH_SCORE = 31`, the value this rule chose.
 
 ## Datasets
 
