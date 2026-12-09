@@ -6,6 +6,10 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { applyCategoryMap, humanOverride, syntheticOverride, type CategoryChange } from './category-map.js';
 import { generateDistractors, generateSyntheticWithKinds, SYNTHETIC_SEED } from './generate-synthetic.js';
+import {
+  describeConfig, distance, droppedRelevant, GRID_BOUNDS, gridConfigs, highestLosslessThreshold, prepare, PRODUCTION,
+  searchGrid, summarise, TIME_VARIANTS, type Config, type Prepared,
+} from './grid.js';
 import { mean, percentile, recallAt, reciprocalRank, score, type Scores } from './metrics.js';
 import { keywordBaseline, PREVIOUS_TAKE, section7Scorer, SYSTEMS } from './systems.js';
 import { rankAll, type EvalDataset, type EvalQuery, type EvalReport, type MatchSystem } from './types.js';
@@ -104,6 +108,47 @@ it('writes docs/matching-eval.md', () => {
     ] as const,
   };
   const humanTableOnly = extraRows.human[0][1];
+
+  // ---- Weight grid search and minimum score: report only; production weights do not change. ----
+  // Every choice uses the synthetic TUNING half; the test half and the hand-written set are scored
+  // only after the choice is made.
+  const prepareAll = (queries: readonly EvalQuery[], pool: readonly EvalReport[]) => queries.map((q) => prepare(q, pool));
+  const lowerTuning = splitOf(lower.dataset, 'tuning');
+  const lowerTest = splitOf(lower.dataset, 'test');
+  const grid = {
+    tuneB: prepareAll(tuning, synthetic.pool),
+    testB: prepareAll(test, synthetic.pool),
+    tuneA: prepareAll(lowerTuning, lower.dataset.pool),
+    testA: prepareAll(lowerTest, lower.dataset.pool),
+    human: prepareAll(human.queries, human.pool),
+  };
+  const configs = gridConfigs();
+  const searched = searchGrid(grid.tuneB, configs);
+  const best = searched[0];
+  const sameConfig = (a: Config, b: Config) => a.decayDays === b.decayDays && distance(a.weights, b.weights) === 0;
+  const productionPlace = searched.findIndex((r) => sameConfig(r.config, PRODUCTION)) + 1;
+  const nearBest = searched.filter((r) => best.tuning.mrr - r.tuning.mrr <= 0.025 + 1e-12).length;
+  const bestPerVariant = TIME_VARIANTS.map((days) => searched.find((r) => r.config.decayDays === days)!);
+  const gridRow = (label: string, config: Config) => {
+    const [tu, te, hu] = [summarise(grid.tuneB, config), summarise(grid.testB, config), summarise(grid.human, config)];
+    return row([label, describeConfig(config), f3(tu.r5), f3(tu.mrr), f3(te.r5), f3(te.mrr), f3(hu.r5), f3(hu.mrr)]);
+  };
+
+  const thresholdB = highestLosslessThreshold(grid.tuneB, PRODUCTION);
+  const thresholdA = highestLosslessThreshold(grid.tuneA, PRODUCTION);
+  const chosenThreshold = Math.min(thresholdA, thresholdB);
+  const decidedBy = thresholdA === thresholdB ? 'both (equal)' : thresholdA < thresholdB ? '(a), the lower bound' : '(b), the upper bound';
+  const thresholdRow = (label: string, prepared: readonly Prepared[]) => {
+    const [now, at] = [summarise(prepared, PRODUCTION, 1), summarise(prepared, PRODUCTION, chosenThreshold)];
+    return row([
+      label, `${f3(now.r5)} → ${f3(at.r5)}`, `${f3(now.mrr)} → ${f3(at.mrr)}`,
+      `${now.medianShown} → ${at.medianShown}`, `${now.p90Shown} → ${at.p90Shown}`, `${now.noSuggestions} → ${at.noSuggestions}`,
+    ]);
+  };
+  const dropped = (label: string, prepared: readonly Prepared[]) => {
+    const list = droppedRelevant(prepared, PRODUCTION, chosenThreshold);
+    return `- ${label}: ${list.length ? list.map((d) => `${d.queryId} → ${d.id} (score ${d.score})`).join('; ') : 'none'}.`;
+  };
 
   /** "n reports kept by the migration table, m chosen, k left as other" for one mapping. */
   const mappingCounts = (changes: readonly CategoryChange[]) => {
@@ -268,6 +313,68 @@ it('writes docs/matching-eval.md', () => {
     `Measured on Node ${process.version}, ${process.platform}, ${cpus()[0]?.model.trim() ?? 'unknown CPU'}, under Vitest in a single worker.`,
     `The previous algorithm scores only the ${PREVIOUS_TAKE} newest candidates, so its time stays flat as the pool grows; the`,
     `database's ORDER BY createdAt DESC LIMIT ${PREVIOUS_TAKE} that picks them is not timed.`,
+    '',
+    '## Weight grid search (report only)',
+    '',
+    '**Production weights do not change because of this section.** It shows what other weights would have done, for',
+    'the project owner to decide on. Every choice below is made on the synthetic **tuning** half mapped with (b); the',
+    'test half and the hand-written set are scored only for the one configuration the rule picks, never used to pick.',
+    '',
+    `- **${configs.length} configurations** were tried: weights in steps of 5 summing to 100 (text ${GRID_BOUNDS.text.join('–')},`,
+    `  category ${GRID_BOUNDS.category.join('–')}, attributes ${GRID_BOUNDS.attributes.join('–')}, location ${GRID_BOUNDS.location.join('–')}, time ${GRID_BOUNDS.time.join('–')}), each with three time signals:`,
+    '  0 when found before the lost window, full when the windows overlap, then a linear decay to 0 over 7 days',
+    '  (production), 14 days or 21 days after the window.',
+    '- **Selection rule, fixed before any results:** highest tuning-half MRR, then higher R@5, then the configuration',
+    '  closest to production (L1 distance on the weights, then the shorter decay).',
+    `- **Overfitting risk:** the best of ${configs.length} configurations on ${tuning.length} queries is biased upwards. ${nearBest} configurations`,
+    `  (${((100 * nearBest) / configs.length).toFixed(1)}% of the grid) are within 0.025 MRR, one query's worth, of the best: the more there are, the more the exact winner is noise.`,
+    `  Production ranks ${productionPlace} of ${configs.length} on the tuning half.`,
+    '',
+    row(['', 'Configuration (text/category/attributes/location/time)', 'Tuning R@5', 'Tuning MRR', 'Test R@5', 'Test MRR', 'Hand-written R@5', 'Hand-written MRR']),
+    row(['---', '---', '---:', '---:', '---:', '---:', '---:', '---:']),
+    gridRow('Production', PRODUCTION),
+    gridRow('Best on tuning', best.config),
+    '',
+    'Synthetic columns use (b), the upper bound. With 40 test and 20 hand-written queries, a difference under about',
+    '0.025 (test) or 0.050 (hand-written) MRR is one query.',
+    '',
+    '**Top 10 on the tuning half** (tuning results only; the test half and hand-written set are not looked at for these):',
+    '',
+    row(['#', 'Configuration', 'P@5', 'R@5', 'MRR']),
+    row(['---:', '---', '---:', '---:', '---:']),
+    ...searched.slice(0, 10).map((r, i) => row([i + 1, describeConfig(r.config), f3(r.tuning.p5), f3(r.tuning.r5), f3(r.tuning.mrr)])),
+    '',
+    '**Best per time signal** (tuning results only):',
+    '',
+    row(['Time decay', 'Best configuration', 'R@5', 'MRR']),
+    row(['---', '---', '---:', '---:']),
+    ...bestPerVariant.map((r) => row([`${r.config.decayDays} days`, describeConfig(r.config), f3(r.tuning.r5), f3(r.tuning.mrr)])),
+    '',
+    '## Minimum score',
+    '',
+    'Production shows every candidate scoring above 0 (up to 20). A minimum score would hide weak suggestions. With',
+    'production weights, thresholds 1 to 100 were swept on the synthetic **tuning** half.',
+    '',
+    '- **Rule, fixed before any results:** the highest threshold at which tuning-half R@5 and MRR are unchanged from',
+    '  threshold 1 (no recall may be lost), found under both (a) and (b); the **lower** of the two is chosen, because (b)',
+    '  gives both sides of a match the same category and so scores relevant reports unrealistically high.',
+    `- Tuning half (b): highest lossless threshold **${thresholdB}**. Tuning half (a): **${thresholdA}**. Chosen: **${chosenThreshold}**, decided by ${decidedBy}.`,
+    '',
+    `Effect of threshold ${chosenThreshold} against today (threshold 1), production weights:`,
+    '',
+    row(['Set', 'R@5', 'MRR', 'Median shown', '90th pct shown', 'Queries with none']),
+    row(['---', '---:', '---:', '---:', '---:', '---:']),
+    thresholdRow('Synthetic tuning (b)', grid.tuneB),
+    thresholdRow('Synthetic tuning (a)', grid.tuneA),
+    thresholdRow('Synthetic test (b)', grid.testB),
+    thresholdRow('Synthetic test (a)', grid.testA),
+    thresholdRow('Hand-written', grid.human),
+    '',
+    `Relevant reports the threshold would hide (score below ${chosenThreshold}):`,
+    '',
+    dropped('Synthetic test (b)', grid.testB),
+    dropped('Synthetic test (a)', grid.testA),
+    dropped('Hand-written', grid.human),
     '',
     '## Datasets',
     '',

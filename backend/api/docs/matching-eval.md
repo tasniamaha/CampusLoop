@@ -132,14 +132,87 @@ tokenises every candidate and builds an IDF table per request, so its time grows
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 0.98 | 1.34 | 4.05 | 6.14 | 25.66 | 34.27 |
-| previous algorithm | 0.35 | 0.54 | 0.37 | 0.52 | 0.50 | 0.92 |
-| previous, no cap (diagnostic) | 1.34 | 2.26 | 9.31 | 13.56 | 49.53 | 65.51 |
-| §7 scorer | 5.81 | 7.31 | 19.60 | 23.77 | 104.54 | 126.49 |
+| keyword baseline | 1.02 | 1.42 | 3.82 | 5.07 | 36.53 | 53.59 |
+| previous algorithm | 0.61 | 1.02 | 0.69 | 1.01 | 0.69 | 0.96 |
+| previous, no cap (diagnostic) | 2.29 | 3.28 | 8.43 | 10.83 | 49.82 | 62.61 |
+| §7 scorer | 5.19 | 6.59 | 19.46 | 23.30 | 106.21 | 127.73 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
 The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
 database's ORDER BY createdAt DESC LIMIT 100 that picks them is not timed.
+
+## Weight grid search (report only)
+
+**Production weights do not change because of this section.** It shows what other weights would have done, for
+the project owner to decide on. Every choice below is made on the synthetic **tuning** half mapped with (b); the
+test half and the hand-written set are scored only for the one configuration the rule picks, never used to pick.
+
+- **4737 configurations** were tried: weights in steps of 5 summing to 100 (text 20–60,
+  category 0–40, attributes 0–30, location 0–30, time 0–20), each with three time signals:
+  0 when found before the lost window, full when the windows overlap, then a linear decay to 0 over 7 days
+  (production), 14 days or 21 days after the window.
+- **Selection rule, fixed before any results:** highest tuning-half MRR, then higher R@5, then the configuration
+  closest to production (L1 distance on the weights, then the shorter decay).
+- **Overfitting risk:** the best of 4737 configurations on 40 queries is biased upwards. 95 configurations
+  (2.0% of the grid) are within 0.025 MRR, one query's worth, of the best: the more there are, the more the exact winner is noise.
+  Production ranks 672 of 4737 on the tuning half.
+
+|  | Configuration (text/category/attributes/location/time) | Tuning R@5 | Tuning MRR | Test R@5 | Test MRR | Hand-written R@5 | Hand-written MRR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Production | 35/25/15/15/10, time decay 7 days | 0.875 | 0.794 | 0.850 | 0.662 | 1.000 | 0.783 |
+| Best on tuning | 30/10/25/15/20, time decay 7 days | 0.938 | 0.852 | 0.800 | 0.708 | 1.000 | 0.800 |
+
+Synthetic columns use (b), the upper bound. With 40 test and 20 hand-written queries, a difference under about
+0.025 (test) or 0.050 (hand-written) MRR is one query.
+
+**Top 10 on the tuning half** (tuning results only; the test half and hand-written set are not looked at for these):
+
+| # | Configuration | P@5 | R@5 | MRR |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | 30/10/25/15/20, time decay 7 days | 0.225 | 0.938 | 0.852 |
+| 2 | 25/25/10/20/20, time decay 14 days | 0.225 | 0.950 | 0.851 |
+| 3 | 30/20/10/20/20, time decay 14 days | 0.225 | 0.950 | 0.849 |
+| 4 | 35/10/20/20/15, time decay 14 days | 0.230 | 0.963 | 0.848 |
+| 5 | 35/10/20/15/20, time decay 14 days | 0.225 | 0.938 | 0.848 |
+| 6 | 30/20/15/20/15, time decay 7 days | 0.225 | 0.950 | 0.847 |
+| 7 | 35/10/20/15/20, time decay 21 days | 0.230 | 0.950 | 0.847 |
+| 8 | 35/10/20/20/15, time decay 7 days | 0.230 | 0.963 | 0.847 |
+| 9 | 30/15/15/20/20, time decay 21 days | 0.230 | 0.963 | 0.845 |
+| 10 | 30/15/20/15/20, time decay 14 days | 0.230 | 0.950 | 0.845 |
+
+**Best per time signal** (tuning results only):
+
+| Time decay | Best configuration | R@5 | MRR |
+| --- | --- | ---: | ---: |
+| 7 days | 30/10/25/15/20, time decay 7 days | 0.938 | 0.852 |
+| 14 days | 25/25/10/20/20, time decay 14 days | 0.950 | 0.851 |
+| 21 days | 35/10/20/15/20, time decay 21 days | 0.950 | 0.847 |
+
+## Minimum score
+
+Production shows every candidate scoring above 0 (up to 20). A minimum score would hide weak suggestions. With
+production weights, thresholds 1 to 100 were swept on the synthetic **tuning** half.
+
+- **Rule, fixed before any results:** the highest threshold at which tuning-half R@5 and MRR are unchanged from
+  threshold 1 (no recall may be lost), found under both (a) and (b); the **lower** of the two is chosen, because (b)
+  gives both sides of a match the same category and so scores relevant reports unrealistically high.
+- Tuning half (b): highest lossless threshold **33**. Tuning half (a): **31**. Chosen: **31**, decided by (a), the lower bound.
+
+Effect of threshold 31 against today (threshold 1), production weights:
+
+| Set | R@5 | MRR | Median shown | 90th pct shown | Queries with none |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic tuning (b) | 0.875 → 0.875 | 0.794 → 0.794 | 20 → 20 | 20 → 20 | 0 → 0 |
+| Synthetic tuning (a) | 0.850 → 0.850 | 0.741 → 0.741 | 20 → 20 | 20 → 20 | 0 → 0 |
+| Synthetic test (b) | 0.850 → 0.850 | 0.662 → 0.662 | 20 → 16 | 20 → 20 | 0 → 0 |
+| Synthetic test (a) | 0.813 → 0.813 | 0.621 → 0.616 | 20 → 19 | 20 → 20 | 0 → 0 |
+| Hand-written | 1.000 → 1.000 | 0.783 → 0.783 | 20 → 6 | 20 → 16 | 0 → 0 |
+
+Relevant reports the threshold would hide (score below 31):
+
+- Synthetic test (b): none.
+- Synthetic test (a): q-049 → f-034 (score 30); q-070 → f-179 (score 27); q-076 → f-293 (score 30).
+- Hand-written: none.
 
 ## Datasets
 
