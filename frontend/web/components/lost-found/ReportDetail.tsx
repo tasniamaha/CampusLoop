@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import MatchList from './MatchList';
 import PhotoThumbnails from './PhotoThumbnails';
 import {
   CLAIM_STATUS_LABEL,
@@ -260,22 +261,8 @@ export default function ReportDetail({ id, submitted }: { id: string; submitted:
               <span>{matches.message}</span>
               <button type="button" onClick={reload} className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-medium">Try again</button>
             </div>
-          ) : matches.items.length === 0 ? (
-            <p className="mt-2 text-sm text-slate-500">No likely matches found yet.</p>
           ) : (
-            <ul className="mt-3 space-y-3">
-              {matches.items.map((match) => (
-                <li key={match.report.id} className="rounded-lg bg-slate-50 p-3">
-                  <p className="font-medium">
-                    <Link href={`/lost-found/${match.report.id}`} className="hover:text-emerald-800 hover:underline">{match.report.title}</Link>
-                    <span className="ml-2 text-xs text-slate-500">Match score: {match.score}/100</span>
-                  </p>
-                  <p className="text-sm text-slate-600">{reportMeta(match.report)}</p>
-                  <p className="mt-1 text-xs text-slate-500">{match.reasons.join(' · ')}</p>
-                  <PhotoThumbnails photos={match.report.photos} title={match.report.title} size="h-16 w-16" />
-                </li>
-              ))}
-            </ul>
+            <MatchList items={matches.items} />
           )}
         </section>
       )}

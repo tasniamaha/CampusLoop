@@ -1,6 +1,7 @@
 // Browser-side client for the lost-and-found API. Shared fetch helpers live in ./api-client.
 
 import { call, firstParam, json, parsePage, type RawSearchParams } from './api-client';
+import type { MatchBreakdown } from './match-display';
 
 export { readError, type ApiResult } from './api-client';
 
@@ -57,7 +58,8 @@ export const CLAIM_STATUS_LABEL: Record<ClaimStatus, string> = {
   approved: 'Approved: the finder confirmed this item is yours',
   rejected: 'Not approved',
 };
-export type Match = { report: Report; score: number; reasons: string[] };
+/** `strong`: at or above the server's display threshold. Weaker matches are still returned. */
+export type Match = { report: Report; score: number; strong: boolean; reasons: string[]; breakdown: MatchBreakdown[] };
 export type ReportList = { data: Report[]; pagination: { page: number; limit: number; total: number; pages: number } };
 export type NewReport = Pick<Report, 'type' | 'title' | 'description' | 'category' | 'location' | 'itemDate'> & {
   itemDateTo?: string;
