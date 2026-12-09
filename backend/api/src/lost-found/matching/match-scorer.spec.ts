@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MATCH_LIMIT, MATCH_WEIGHTS, rankMatches, scoreCandidates, type MatchableReport } from './match-scorer.js';
+import {
+  MATCH_LIMIT, MATCH_WEIGHTS, rankMatches, scoreCandidates, signalFractions, timeFraction, type MatchableReport,
+} from './match-scorer.js';
 
 const base: MatchableReport = {
   id: 'lost', type: 'lost', title: 'Lost water bottle', description: 'Steel bottle with a dent on the lid',
@@ -28,6 +30,35 @@ describe('match scorer', () => {
     }
     const sum = match.breakdown.reduce((total, b) => total + b.points, 0);
     expect(Math.abs(sum - match.score)).toBeLessThanOrEqual(1);
+  });
+
+  describe('signalFractions', () => {
+    it('weight x fraction gives the breakdown points, signal by signal', () => {
+      const candidates = [
+        found({ color: 'blue', brand: 'Milton', category: 'bags', location: 'library entrance', itemDate: '2026-10-13' }),
+        found({ category: 'other', location: 'somewhere', itemDate: '2026-10-01' }),
+        found({ title: 'Umbrella', description: 'Black umbrella', itemDate: '2026-10-10' }),
+      ];
+      const query = { ...base, color: 'blue', brand: 'milton' };
+      const fractions = signalFractions(query, candidates);
+      const scored = scoreCandidates(query, candidates);
+      fractions.forEach((f, i) => {
+        const expected = { ...f, time: timeFraction(f.time) };
+        for (const b of scored[i].breakdown) {
+          expect(Math.round(MATCH_WEIGHTS[b.signal] * expected[b.signal] * 100) / 100).toBe(b.points);
+        }
+      });
+      expect(fractions.map((f) => f.time)).toEqual([{ kind: 'after', gap: 3 }, { kind: 'before' }, { kind: 'overlap' }]);
+    });
+
+    it('timeFraction: 0 before, 1 on overlap, then a linear decay over the given days', () => {
+      expect(timeFraction({ kind: 'before' }, 21)).toBe(0);
+      expect(timeFraction({ kind: 'overlap' }, 7)).toBe(1);
+      expect(timeFraction({ kind: 'after', gap: 7 })).toBe(0);
+      expect(timeFraction({ kind: 'after', gap: 7 }, 14)).toBe(0.5);
+      expect(timeFraction({ kind: 'after', gap: 21 }, 21)).toBe(0);
+      expect(timeFraction({ kind: 'after', gap: 3 }, 21)).toBeCloseTo(1 - 3 / 21, 12);
+    });
   });
 
   describe('text', () => {

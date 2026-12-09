@@ -49,7 +49,17 @@ export type MatchableReport = {
 export type MatchBreakdown = { signal: MatchSignal; weight: number; points: number; explanation: string };
 export type ScoredMatch<T> = { candidate: T; score: number; reasons: string[]; breakdown: MatchBreakdown[] };
 
-type SignalResult = { points: number; explanation: string; reason?: string };
+/** How the found date relates to the lost window. */
+export type TimeRelation = { kind: 'before' } | { kind: 'overlap' } | { kind: 'after'; gap: number };
+
+/**
+ * Each signal's share of its weight, 0 to 1, before weighting; the time signal as its raw
+ * relation, so a caller can try another decay (timeFraction). points = weight x fraction.
+ */
+export type SignalFractions = { text: number; category: number; attributes: number; location: number; time: TimeRelation };
+
+/** fraction: the share of the signal's weight earned, 0 to 1. */
+type SignalResult = { fraction: number; explanation: string; reason?: string };
 
 // Function words that carry no item information. Short on purpose: IDF already discounts words
 // that appear in most reports.
@@ -99,7 +109,7 @@ function vectorise(tf: Map<string, number>, idf: (term: string) => number): Vect
 }
 
 function textSignal(query: Vector, candidate: Vector): SignalResult {
-  if (!query.norm || !candidate.norm) return { points: 0, explanation: 'No description words in common' };
+  if (!query.norm || !candidate.norm) return { fraction: 0, explanation: 'No description words in common' };
   const shared: [string, number][] = [];
   let dot = 0;
   for (const [term, weight] of query.weights) {
@@ -108,10 +118,10 @@ function textSignal(query: Vector, candidate: Vector): SignalResult {
     dot += weight * other;
     shared.push([term, weight * other]);
   }
-  if (!shared.length) return { points: 0, explanation: 'No description words in common' };
+  if (!shared.length) return { fraction: 0, explanation: 'No description words in common' };
   const quoted = shared.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, QUOTED_TERMS).map(([term]) => term);
   return {
-    points: MATCH_WEIGHTS.text * Math.min(1, dot / (query.norm * candidate.norm)),
+    fraction: Math.min(1, dot / (query.norm * candidate.norm)),
     explanation: `Both mention ${quoted.join(', ')}`,
     reason: 'Similar description keywords',
   };
@@ -120,25 +130,26 @@ function textSignal(query: Vector, candidate: Vector): SignalResult {
 function categorySignal(query: MatchableReport, candidate: MatchableReport): SignalResult {
   const [a, b] = [normaliseCategory(query.category), normaliseCategory(candidate.category)];
   if (a === 'other' || b === 'other') {
-    return { points: MATCH_WEIGHTS.category / 2, explanation: 'Category is Other on at least one report' };
+    return { fraction: 0.5, explanation: 'Category is Other on at least one report' };
   }
   return a === b
-    ? { points: MATCH_WEIGHTS.category, explanation: 'Same category', reason: 'Same category' }
-    : { points: 0, explanation: 'Different categories' };
+    ? { fraction: 1, explanation: 'Same category', reason: 'Same category' }
+    : { fraction: 0, explanation: 'Different categories' };
 }
 
 function attributeSignal(query: MatchableReport, candidate: MatchableReport): SignalResult {
-  const half = MATCH_WEIGHTS.attributes / 2;
+  // Colour and brand are half each: a match earns the half, an unknown side half of it.
+  const half = 0.5;
   const parts: string[] = [];
   const reasons: string[] = [];
-  let points = 0;
+  let fraction = 0;
 
   const [a, b] = [knownColor(query.color), knownColor(candidate.color)];
   if (!a || !b) {
-    points += half / 2;
+    fraction += half / 2;
     parts.push('colour missing on at least one report');
   } else if (a === b) {
-    points += half;
+    fraction += half;
     parts.push(`both ${a}`);
     reasons.push('Same colour');
   } else {
@@ -147,10 +158,10 @@ function attributeSignal(query: MatchableReport, candidate: MatchableReport): Si
 
   const [x, y] = [normaliseBrand(query.brand), normaliseBrand(candidate.brand)];
   if (!x || !y) {
-    points += half / 2;
+    fraction += half / 2;
     parts.push('brand missing on at least one report');
   } else if (x === y) {
-    points += half;
+    fraction += half;
     parts.push(`both ${candidate.brand!.trim()}`);
     reasons.push('Same brand');
   } else {
@@ -159,7 +170,7 @@ function attributeSignal(query: MatchableReport, candidate: MatchableReport): Si
 
   const explanation = parts.join('; ');
   return {
-    points,
+    fraction,
     explanation: explanation.charAt(0).toLocaleUpperCase() + explanation.slice(1),
     ...(reasons.length ? { reason: reasons.length === 2 ? 'Same colour and brand' : reasons[0] } : {}),
   };
@@ -167,41 +178,59 @@ function attributeSignal(query: MatchableReport, candidate: MatchableReport): Si
 
 function locationSignal(query: Set<string>, candidate: Set<string>): SignalResult {
   if (!query.size || !candidate.size) {
-    return { points: MATCH_WEIGHTS.location / 2, explanation: 'Location too vague to compare' };
+    return { fraction: 0.5, explanation: 'Location too vague to compare' };
   }
   let shared = 0;
   for (const term of query) if (candidate.has(term)) shared++;
-  if (!shared) return { points: 0, explanation: 'Locations have no words in common' };
+  if (!shared) return { fraction: 0, explanation: 'Locations have no words in common' };
   const dice = (2 * shared) / (query.size + candidate.size);
   return {
-    points: MATCH_WEIGHTS.location * dice,
+    fraction: dice,
     explanation: dice === 1 ? 'Same location wording' : 'Locations share some words',
     reason: 'Similar location',
   };
 }
 
-function timeSignal(query: MatchableReport, candidate: MatchableReport): SignalResult {
+function timeRelation(query: MatchableReport, candidate: MatchableReport): TimeRelation {
   const [lost, found] = query.type === 'lost' ? [query, candidate] : [candidate, query];
   const lostStart = day(lost.itemDate);
   const lostEnd = day(lost.itemDateTo ?? lost.itemDate);
   const foundStart = day(found.itemDate);
   const foundEnd = day(found.itemDateTo ?? found.itemDate);
-  if (foundEnd < lostStart) return { points: 0, explanation: 'Found before the item was lost' };
-  if (foundStart <= lostEnd) return { points: MATCH_WEIGHTS.time, explanation: 'Dates overlap', reason: 'Dates overlap' };
-  const gap = foundStart - lostEnd;
-  if (gap >= TIME_DECAY_DAYS) return { points: 0, explanation: `Found ${gap} days after the lost date` };
+  if (foundEnd < lostStart) return { kind: 'before' };
+  if (foundStart <= lostEnd) return { kind: 'overlap' };
+  return { kind: 'after', gap: foundStart - lostEnd };
+}
+
+/**
+ * The time signal's fraction: 0 when found before the lost window, 1 when the windows overlap,
+ * then a linear decay to 0 over `decayDays` after the lost window ends.
+ */
+export function timeFraction(relation: TimeRelation, decayDays = TIME_DECAY_DAYS): number {
+  if (relation.kind === 'before') return 0;
+  if (relation.kind === 'overlap') return 1;
+  return relation.gap >= decayDays ? 0 : 1 - relation.gap / decayDays;
+}
+
+function timeSignal(relation: TimeRelation): SignalResult {
+  if (relation.kind === 'before') return { fraction: 0, explanation: 'Found before the item was lost' };
+  if (relation.kind === 'overlap') return { fraction: 1, explanation: 'Dates overlap', reason: 'Dates overlap' };
+  const { gap } = relation;
+  if (gap >= TIME_DECAY_DAYS) return { fraction: 0, explanation: `Found ${gap} days after the lost date` };
   return {
-    points: MATCH_WEIGHTS.time * (1 - gap / TIME_DECAY_DAYS),
+    fraction: timeFraction(relation),
     explanation: `Found ${gap} ${gap === 1 ? 'day' : 'days'} after the lost date`,
     reason: `Found within ${TIME_DECAY_DAYS} days of the loss`,
   };
 }
 
+type Analysed = { signals: [MatchSignal, SignalResult][]; time: TimeRelation };
+
 /**
- * Scores every candidate against the query. Each report is tokenised once; the IDF table is
- * built from the query and all candidates of this request. Returns results in candidate order.
+ * Every signal for every candidate. Each report is tokenised once; the IDF table is built from
+ * the query and all candidates of this request. Results are in candidate order.
  */
-export function scoreCandidates<T extends MatchableReport>(query: MatchableReport, candidates: readonly T[]): ScoredMatch<T>[] {
+function analyse(query: MatchableReport, candidates: readonly MatchableReport[]): Analysed[] {
   const queryTf = termFrequencies(textTerms(query));
   const candidateTfs = candidates.map((candidate) => termFrequencies(textTerms(candidate)));
 
@@ -214,20 +243,45 @@ export function scoreCandidates<T extends MatchableReport>(query: MatchableRepor
   const queryLocation = locationTerms(query.location);
 
   return candidates.map((candidate, i) => {
-    const signals: [MatchSignal, SignalResult][] = [
-      ['text', textSignal(queryVector, vectorise(candidateTfs[i], idf))],
-      ['category', categorySignal(query, candidate)],
-      ['attributes', attributeSignal(query, candidate)],
-      ['location', locationSignal(queryLocation, locationTerms(candidate.location))],
-      ['time', timeSignal(query, candidate)],
-    ];
-    const total = signals.reduce((sum, [, result]) => sum + result.points, 0);
+    const time = timeRelation(query, candidate);
     return {
-      candidate,
+      time,
+      signals: [
+        ['text', textSignal(queryVector, vectorise(candidateTfs[i], idf))],
+        ['category', categorySignal(query, candidate)],
+        ['attributes', attributeSignal(query, candidate)],
+        ['location', locationSignal(queryLocation, locationTerms(candidate.location))],
+        ['time', timeSignal(time)],
+      ],
+    };
+  });
+}
+
+/**
+ * Each candidate's unweighted signal fractions, in candidate order: what the evaluation needs to
+ * try other weights or time decays without rescoring. Production scoring is scoreCandidates.
+ */
+export function signalFractions(query: MatchableReport, candidates: readonly MatchableReport[]): SignalFractions[] {
+  return analyse(query, candidates).map(({ signals, time }) => {
+    const fraction = (signal: MatchSignal) => signals.find(([name]) => name === signal)![1].fraction;
+    return { text: fraction('text'), category: fraction('category'), attributes: fraction('attributes'), location: fraction('location'), time };
+  });
+}
+
+/**
+ * Scores every candidate against the query with MATCH_WEIGHTS: each signal earns
+ * weight x fraction points. Returns results in candidate order.
+ */
+export function scoreCandidates<T extends MatchableReport>(query: MatchableReport, candidates: readonly T[]): ScoredMatch<T>[] {
+  return analyse(query, candidates).map(({ signals }, i) => {
+    const points = signals.map(([signal, result]) => MATCH_WEIGHTS[signal] * result.fraction);
+    const total = points.reduce((sum, value) => sum + value, 0);
+    return {
+      candidate: candidates[i],
       score: Math.round(total),
       reasons: signals.flatMap(([, result]) => (result.reason ? [result.reason] : [])),
-      breakdown: signals.map(([signal, result]) => ({
-        signal, weight: MATCH_WEIGHTS[signal], points: round2(result.points), explanation: result.explanation,
+      breakdown: signals.map(([signal, result], j) => ({
+        signal, weight: MATCH_WEIGHTS[signal], points: round2(points[j]), explanation: result.explanation,
       })),
     };
   });
