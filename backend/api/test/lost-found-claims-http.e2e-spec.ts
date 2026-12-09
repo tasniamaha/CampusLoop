@@ -143,27 +143,60 @@ describe('claim concurrency (report row lock)', () => {
     }
   }, 120_000);
 
-  it(`a claim submitted during an approval never stays pending on the resolved report (x${ROUNDS} rounds)`, async () => {
-    for (let round = 0; round < ROUNDS; round++) {
-      const finder = await seedUser();
-      const report = await seedReport(finder.id);
-      const first = await seedClaim(report.id, (await seedUser()).id);
-      const latecomers = [await seedUser(), await seedUser(), await seedUser()];
+  it('a claim submitted while an approval holds the report row waits, then gets 404 (deterministic)', async () => {
+    const finder = await seedUser();
+    const report = await seedReport(finder.id);
+    const first = await seedClaim(report.id, (await seedUser()).id);
+    const latecomer = await seedUser();
 
-      const results = await Promise.allSettled([
-        service.reviewClaim(first.id, finder.id, { status: LostFoundClaimStatus.APPROVED }),
-        ...latecomers.map((u) => service.submitClaim(report.id, u.id, { proofDetails: PROOF })),
-      ]);
-      expect(results[0].status).toBe('fulfilled');
-      for (const r of results.slice(1)) {
-        if (r.status === 'rejected') expect(r.reason).toBeInstanceOf(NotFoundException);
+    // This transaction plays the approval: it takes the report row lock first, so the order is
+    // fixed. It writes what reviewClaim writes on approval rather than calling reviewClaim, which
+    // would queue behind the same lock as the submit and make the order random again.
+    const holder = ds.createQueryRunner();
+    await holder.connect();
+    await holder.startTransaction();
+    let submit: Promise<unknown> | undefined;
+    try {
+      await holder.query('SELECT id FROM lost_found_reports WHERE id = ? FOR UPDATE', [report.id]);
+
+      let settled = false;
+      submit = service.submitClaim(report.id, latecomer.id, { proofDetails: PROOF });
+      submit.then(() => (settled = true), () => (settled = true));
+
+      // The submit must be blocked on a row lock, not finished and not merely slow.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const [{ waiting }] = (await holder.query(
+          "SELECT COUNT(*) AS waiting FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'",
+        )) as { waiting: string | number }[];
+        if (Number(waiting) > 0) break;
+        if (settled || Date.now() > deadline) throw new Error('submitClaim did not block on the report row lock');
+        // INNODB_TRX is a cache refreshed only when 0.1 s have passed since the last read.
+        await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      const rows = await claimsOf(report.id);
-      expect(rows.filter((c) => c.status === LostFoundClaimStatus.PENDING)).toHaveLength(0);
-      expect(rows.filter((c) => c.status === LostFoundClaimStatus.APPROVED).map((c) => c.id)).toEqual([first.id]);
-      expect(await statusOf(report.id)).toBe(LostFoundStatus.RESOLVED);
+      expect(settled).toBe(false);
+
+      const now = new Date();
+      await holder.query("UPDATE lost_found_claims SET status = 'approved', reviewedAt = ? WHERE id = ?", [now, first.id]);
+      await holder.query("UPDATE lost_found_reports SET status = 'resolved', resolvedAt = ? WHERE id = ?", [now, report.id]);
+      await holder.query(
+        "UPDATE lost_found_claims SET status = 'rejected', reviewedAt = ?, reviewerNote = 'Another claim was approved for this item.' WHERE reportId = ? AND status = 'pending'",
+        [now, report.id],
+      );
+      await holder.commitTransaction();
+    } catch (err) {
+      await holder.rollbackTransaction();
+      throw err;
+    } finally {
+      await holder.release();
     }
-  }, 120_000);
+
+    await expect(submit).rejects.toBeInstanceOf(NotFoundException);
+    const rows = await claimsOf(report.id);
+    expect(rows.filter((c) => c.status === LostFoundClaimStatus.PENDING)).toHaveLength(0);
+    expect(rows.map((c) => c.id)).toEqual([first.id]);
+    expect(await statusOf(report.id)).toBe(LostFoundStatus.RESOLVED);
+  }, 30_000);
 
   it(`a claim submitted while the finder resolves never stays pending (x${ROUNDS} rounds)`, async () => {
     for (let round = 0; round < ROUNDS; round++) {
