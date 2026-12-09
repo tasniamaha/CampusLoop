@@ -20,7 +20,8 @@ import { CreateBorrowRequestDto } from './dto/create-borrow-request.dto.js';
 import { ListBorrowRequestsQueryDto } from './dto/list-borrow-requests-query.dto.js';
 import { isDuplicateEntry } from '../common/db-errors.js';
 import { recordLoanEvent } from './loan-events.js';
-import { JwtService } from '@nestjs/jwt';
+import { consumeHandoverToken, HANDOVER_REJECTED, issueHandoverToken } from './loan-handover-tokens.js';
+import { HandoverPurpose } from './entities/loan-handover-token.entity.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 interface RawListRow {
   id: string;
@@ -47,24 +48,10 @@ interface RawEventRow {
   actorId: string | null;
   actorName: string | null;
 }
-type QrPurpose = 'pickup' | 'return';
-
-// QR tokens use a key derived from JWT_SECRET so they can never be accepted as login tokens.
-const qrSecret = () => `${process.env.JWT_SECRET ?? ""}:qr-v1`;
-
-interface QrTokenPayload {
-  purpose: QrPurpose;
-  requestId: string;
-  ownerId?: string;
-  borrowerId?: string;
-  iat?: number;
-  exp?: number;
-}
 @Injectable()
 export class BorrowRequestsService {
 constructor(
   private readonly dataSource: DataSource,
-  private readonly jwtService: JwtService,
   @Inject(forwardRef(() => NotificationsService)) private readonly notifications: NotificationsService,
 ) {}
   // ---------------- create ----------------
@@ -296,84 +283,60 @@ constructor(
   }
   // ---------------- QR pickup and return verification ----------------
 
-private async verifyQrToken(
-  token: string,
-  purpose: QrPurpose,
-  requestId: string,
-): Promise<QrTokenPayload> {
-  try {
-    const payload = await this.jwtService.verifyAsync<QrTokenPayload>(token, { secret: qrSecret() });
-
-    if (payload.purpose !== purpose || payload.requestId !== requestId) {
-      throw new BadRequestException('QR token is for a different action or request');
-    }
-
-    return payload;
-  } catch (error) {
-    if (error instanceof BadRequestException) throw error;
-    throw new BadRequestException('QR token is invalid or has expired');
-  }
+/**
+ * Locks resource then request (the order every writer uses) for a QR issue or redeem. Returns
+ * null when either is missing, so redeem can answer with the one generic error.
+ */
+private async lockHandover(manager: EntityManager, requestId: string) {
+  const peek = await manager.findOne(BorrowRequest, { where: { id: requestId }, select: { id: true, resourceId: true } });
+  if (!peek) return null;
+  const resource = await manager.findOne(Resource, { where: { id: peek.resourceId }, lock: { mode: 'pessimistic_write' } });
+  const request = await manager.findOne(BorrowRequest, { where: { id: requestId }, lock: { mode: 'pessimistic_write' } });
+  return resource && request ? { resource, request } : null;
 }
 
 /** Resource owner generates a short-lived pickup QR for an approved request. */
 async createPickupQr(requestId: string, ownerId: string) {
-  const request = await this.dataSource.getRepository(BorrowRequest).findOne({
-    where: { id: requestId },
-  });
-  if (!request) throw new NotFoundException('Borrow request not found');
-
-  const resource = await this.dataSource.getRepository(Resource).findOne({
-    where: { id: request.resourceId },
-  });
-  if (!resource) throw new NotFoundException('Resource not found');
-  if (resource.ownerId !== ownerId) {
-    throw new ForbiddenException('Only the resource owner can issue a pickup QR');
-  }
-  if (request.status !== BorrowStatus.APPROVED) {
-    throw new ConflictException('Pickup QR can only be issued for an approved request');
-  }
-
-  const token = await this.jwtService.signAsync(
-    { purpose: 'pickup', requestId, ownerId },
-    { expiresIn: '5m', secret: qrSecret() },
-  );
-
-  return {
-    token,
-    expiresInSeconds: 300,
-    purpose: 'pickup',
-  };
-}
-
-/** Borrower scans the owner's pickup QR to confirm pickup. */
-async confirmPickup(requestId: string, borrowerId: string, token: string) {
-  const payload = await this.verifyQrToken(token, 'pickup', requestId);
-  if (!payload.ownerId) throw new BadRequestException('Invalid pickup QR');
-
-  const resourceId = await this.peekResourceId(requestId);
-
-  const result = await this.dataSource.transaction(async (manager) => {
-    const resource = await manager.findOne(Resource, {
-      where: { id: resourceId },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!resource) throw new NotFoundException('Resource not found');
-
-    const request = await manager.findOne(BorrowRequest, {
-      where: { id: requestId },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!request) throw new NotFoundException('Borrow request not found');
-
-    if (resource.ownerId !== payload.ownerId) {
-      throw new ForbiddenException('QR does not match this resource owner');
-    }
-    if (request.borrowerId !== borrowerId) {
-      throw new ForbiddenException('Only the borrower can confirm pickup');
+  return this.dataSource.transaction(async (manager) => {
+    const locked = await this.lockHandover(manager, requestId);
+    if (!locked) throw new NotFoundException('Borrow request not found');
+    const { resource, request } = locked;
+    if (resource.ownerId !== ownerId) {
+      throw new ForbiddenException('Only the resource owner can issue a pickup QR');
     }
     if (request.status !== BorrowStatus.APPROVED) {
-      throw new ConflictException('Request is not awaiting pickup');
+      throw new ConflictException('Pickup QR can only be issued for an approved request');
     }
+    return issueHandoverToken(manager, {
+      borrowRequestId: requestId,
+      purpose: HandoverPurpose.PICKUP,
+      issuedById: ownerId,
+      redeemerId: request.borrowerId,
+    });
+  });
+}
+
+/**
+ * Borrower scans the owner's pickup QR to confirm pickup. Every failure, whatever the cause, is
+ * the same 400 (HANDOVER_REJECTED), so a caller never learns which check failed.
+ */
+async confirmPickup(requestId: string, borrowerId: string, token: string) {
+  const result = await this.dataSource.transaction(async (manager) => {
+    const locked = await this.lockHandover(manager, requestId);
+    if (!locked) throw new BadRequestException(HANDOVER_REJECTED);
+    const { resource, request } = locked;
+    if (request.borrowerId !== borrowerId || request.status !== BorrowStatus.APPROVED) {
+      throw new BadRequestException(HANDOVER_REJECTED);
+    }
+    const consumed = await consumeHandoverToken(manager, {
+      token,
+      borrowRequestId: requestId,
+      purpose: HandoverPurpose.PICKUP,
+      issuedById: resource.ownerId,
+      redeemerId: borrowerId,
+    });
+    if (!consumed) throw new BadRequestException(HANDOVER_REJECTED);
+    const resourceId = resource.id;
 
     await manager.update(
       BorrowRequest,
@@ -400,59 +363,46 @@ async confirmPickup(requestId: string, borrowerId: string, token: string) {
 
 /** Borrower generates a short-lived return QR for the owner to scan. */
 async createReturnQr(requestId: string, borrowerId: string) {
-  const request = await this.dataSource.getRepository(BorrowRequest).findOne({
-    where: { id: requestId },
-  });
-  if (!request) throw new NotFoundException('Borrow request not found');
-
-  if (request.borrowerId !== borrowerId) {
-    throw new ForbiddenException('Only the borrower can issue a return QR');
-  }
-  if (request.status !== BorrowStatus.ACTIVE) {
-    throw new ConflictException('Return QR can only be issued for an active loan');
-  }
-
-  const token = await this.jwtService.signAsync(
-    { purpose: 'return', requestId, borrowerId },
-    { expiresIn: '5m', secret: qrSecret() },
-  );
-
-  return {
-    token,
-    expiresInSeconds: 300,
-    purpose: 'return',
-  };
-}
-
-/** Owner scans the borrower's return QR to record return confirmation. */
-async confirmReturnWithQr(requestId: string, ownerId: string, token: string) {
-  const payload = await this.verifyQrToken(token, 'return', requestId);
-  if (!payload.borrowerId) throw new BadRequestException('Invalid return QR');
-
-  const resourceId = await this.peekResourceId(requestId);
-
-  const result = await this.dataSource.transaction(async (manager) => {
-    const resource = await manager.findOne(Resource, {
-      where: { id: resourceId },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!resource) throw new NotFoundException('Resource not found');
-
-    const request = await manager.findOne(BorrowRequest, {
-      where: { id: requestId },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!request) throw new NotFoundException('Borrow request not found');
-
-    if (resource.ownerId !== ownerId) {
-      throw new ForbiddenException('Only the resource owner can confirm return');
-    }
-    if (request.borrowerId !== payload.borrowerId) {
-      throw new ForbiddenException('QR does not match this borrower');
+  return this.dataSource.transaction(async (manager) => {
+    const locked = await this.lockHandover(manager, requestId);
+    if (!locked) throw new NotFoundException('Borrow request not found');
+    const { resource, request } = locked;
+    if (request.borrowerId !== borrowerId) {
+      throw new ForbiddenException('Only the borrower can issue a return QR');
     }
     if (request.status !== BorrowStatus.ACTIVE) {
-      throw new ConflictException('Request is not awaiting return');
+      throw new ConflictException('Return QR can only be issued for an active loan');
     }
+    return issueHandoverToken(manager, {
+      borrowRequestId: requestId,
+      purpose: HandoverPurpose.RETURN,
+      issuedById: borrowerId,
+      redeemerId: resource.ownerId,
+    });
+  });
+}
+
+/**
+ * Owner scans the borrower's return QR to record return confirmation. Every failure is the same
+ * 400 (HANDOVER_REJECTED), as for pickup.
+ */
+async confirmReturnWithQr(requestId: string, ownerId: string, token: string) {
+  const result = await this.dataSource.transaction(async (manager) => {
+    const locked = await this.lockHandover(manager, requestId);
+    if (!locked) throw new BadRequestException(HANDOVER_REJECTED);
+    const { resource, request } = locked;
+    if (resource.ownerId !== ownerId || request.status !== BorrowStatus.ACTIVE) {
+      throw new BadRequestException(HANDOVER_REJECTED);
+    }
+    const consumed = await consumeHandoverToken(manager, {
+      token,
+      borrowRequestId: requestId,
+      purpose: HandoverPurpose.RETURN,
+      issuedById: request.borrowerId,
+      redeemerId: ownerId,
+    });
+    if (!consumed) throw new BadRequestException(HANDOVER_REJECTED);
+    const resourceId = resource.id;
 
     await manager.update(
       BorrowRequest,

@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LoanHandoverToken } from '../src/borrow-requests/entities/loan-handover-token.entity.js';
 import { DataSource } from 'typeorm';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { User, UserRole } from '../src/users/entities/user.entity.js';
@@ -102,7 +103,7 @@ beforeAll(async () => {
     username: process.env.TEST_DB_USER ?? 'root',
     password: process.env.TEST_DB_PASSWORD ?? 'root',
     database: process.env.TEST_DB_NAME ?? 'campusloop_test',
-    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification, Review, Report],
+    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification, LoanHandoverToken, Review, Report],
     migrations: [MIGRATIONS_GLOB],
     synchronize: false, dropSchema: false, extra: { connectionLimit: 30 },
   });

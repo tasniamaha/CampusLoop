@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LoanHandoverToken } from '../src/borrow-requests/entities/loan-handover-token.entity.js';
 import { DataSource, In } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import { User, UserRole } from '../src/users/entities/user.entity.js';
 import { Resource } from '../src/resources/entities/resource.entity.js';
 import { ResourceCategory } from '../src/resources/entities/resource-category.entity.js';
@@ -76,7 +76,7 @@ beforeAll(async () => {
     username: process.env.TEST_DB_USER ?? 'root',
     password: process.env.TEST_DB_PASSWORD ?? 'root',
     database: process.env.TEST_DB_NAME ?? 'campusloop_test',
-    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification],
+    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification, LoanHandoverToken],
     migrations: [MIGRATIONS_GLOB],
     extra: { connectionLimit: 30 },
   });
@@ -84,7 +84,7 @@ beforeAll(async () => {
   await ds.runMigrations();
 
   const notifications = { notifyBorrowEvent } as unknown as NotificationsService;
-  borrow = new BorrowRequestsService(ds, new JwtService({ secret: 'expiry-test-secret' }), notifications);
+  borrow = new BorrowRequestsService(ds, notifications);
   expiry = new BorrowExpiryService(
     ds,
     new ConfigService({ BORROW_PICKUP_WINDOW_HOURS: '48', BORROW_EXPIRY_SWEEP_ENABLED: 'false' }),

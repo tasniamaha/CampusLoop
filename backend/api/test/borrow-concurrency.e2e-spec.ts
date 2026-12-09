@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { LoanHandoverToken } from '../src/borrow-requests/entities/loan-handover-token.entity.js';
 import { DataSource } from 'typeorm';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { User, UserRole } from '../src/users/entities/user.entity.js';
@@ -15,7 +16,6 @@ import { LoanEvent, LoanEventType } from '../src/borrow-requests/entities/loan-e
 import { Notification } from '../src/notifications/entities/notification.entity.js';
 import { ResourcesService } from '../src/resources/resources.service.js';
 import { ImageStorageService } from '../src/images/image-storage.service.js';
-import { JwtService } from '@nestjs/jwt';
 import { NotificationsService } from '../src/notifications/notifications.service.js';
 let ds: DataSource;
 let service: BorrowRequestsService;
@@ -75,7 +75,7 @@ beforeAll(async () => {
     username: process.env.TEST_DB_USER ?? 'root',
     password: process.env.TEST_DB_PASSWORD ?? 'root',
     database: process.env.TEST_DB_NAME ?? 'campusloop_test',
-    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification],
+    entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, Notification, LoanHandoverToken],
     migrations: [MIGRATIONS_GLOB],
     dropSchema: false,
     synchronize: false,
@@ -89,9 +89,6 @@ const notificationsMock = {
 
 service = new BorrowRequestsService(
   ds,
-  new JwtService({
-    secret: process.env.JWT_SECRET ?? 'qr-test-secret',
-  }),
   notificationsMock,
 );
 }, 60_000);

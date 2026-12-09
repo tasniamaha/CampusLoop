@@ -17,6 +17,7 @@ import { Notification } from '../notifications/entities/notification.entity.js';
 import { Review } from '../reviews/entities/review.entity.js';
 import { Report } from '../reports/entities/report.entity.js';
 import { RefreshToken } from '../auth/entities/refresh-token.entity.js';
+import { LoanHandoverToken } from '../borrow-requests/entities/loan-handover-token.entity.js';
 // entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite, LoanEvent, VerificationToken],
 export default new DataSource({
   type: 'mariadb',
@@ -26,7 +27,7 @@ export default new DataSource({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_DATABASE,
   timezone: 'Z',
-  entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite,LoanEvent, VerificationToken,AuditLog,LostFoundReport,LostFoundPhoto,StudyGroup,StudyGroupMember,Notification,Review,Report,RefreshToken],
+  entities: [User, Resource, BorrowRequest, ResourceCategory, ResourceImage, ResourceFavorite,LoanEvent, VerificationToken,AuditLog,LostFoundReport,LostFoundPhoto,StudyGroup,StudyGroupMember,Notification,Review,Report,RefreshToken,LoanHandoverToken],
   migrations: ['src/database/migrations/*.ts'],
   synchronize: false,
 });

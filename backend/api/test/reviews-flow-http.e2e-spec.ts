@@ -97,6 +97,12 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (ds?.isInitialized) {
+    // QR handover tokens reference the loan and both users (ON DELETE RESTRICT): delete them first.
+    await ds.query(
+      `DELETE t FROM loan_handover_tokens t JOIN borrow_requests br ON br.id = t.borrowRequestId
+         JOIN resources r ON r.id = br.resourceId JOIN users u ON u.id = r.ownerId WHERE u.email LIKE ?`,
+      [EMAIL_LIKE],
+    );
     await ds.query(
       `DELETE le FROM loan_events le JOIN resources r ON r.id = le.resourceId
          JOIN users u ON u.id = r.ownerId WHERE u.email LIKE ?`,

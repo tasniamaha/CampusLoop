@@ -3084,8 +3084,7 @@
         "properties": {
           "token": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 2048
+            "pattern": "^[A-Za-z0-9_-]{43}$"
           }
         },
         "required": [

@@ -120,6 +120,8 @@ jobs:
         run: npx vitest run --config vitest.config.e2e.ts test/admin-exports-http.e2e-spec.ts
       - name: Lost-and-found claim tests (report lock under concurrency, who may review)
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-claims-http.e2e-spec.ts
+      - name: QR handover token tests (INV-3 hashed, single-use, bound tokens; no raw-token leaks)
+        run: npx vitest run --config vitest.config.e2e.ts test/loan-handover-tokens-http.e2e-spec.ts
       - name: Admin promote CLI tests (bootstrap first admin, needs the build above)
         run: npx vitest run --config vitest.config.e2e.ts test/admin-promote-cli.e2e-spec.ts
       - name: Deactivation migration tests (restores schema)
@@ -130,6 +132,8 @@ jobs:
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-attributes-migration.e2e-spec.ts
       - name: Lost-and-found category list migration tests (restores schema)
         run: npx vitest run --config vitest.config.e2e.ts test/lost-found-category-migration.e2e-spec.ts
+      - name: QR handover token migration tests (restores schema)
+        run: npx vitest run --config vitest.config.e2e.ts test/loan-handover-tokens-migration.e2e-spec.ts
       - name: Review migration tests (runs last, restores schema)
         run: npx vitest run --config vitest.config.e2e.ts test/review-migrations.e2e-spec.ts
   frontend:
