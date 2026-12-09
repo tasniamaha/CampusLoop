@@ -1,9 +1,9 @@
 import 'reflect-metadata';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { checkItemWindow, LostFoundService } from './lost-found.service.js';
-import { LostFoundStatus, LostFoundType, type LostFoundReport } from './entities/lost-found-report.entity.js';
-import { LostFoundClaimStatus, type LostFoundClaim } from './entities/lost-found-claim.entity.js';
+import { LostFoundReport, LostFoundStatus, LostFoundType } from './entities/lost-found-report.entity.js';
+import { LostFoundClaim, LostFoundClaimStatus } from './entities/lost-found-claim.entity.js';
 
 const user = { id: 'user-1', campus: 'North Campus' };
 const report = (overrides: Partial<LostFoundReport> = {}): LostFoundReport => ({
@@ -20,15 +20,38 @@ function setup() {
   };
   const users = { findOne: vi.fn().mockResolvedValue(user) };
   const claims = { find: vi.fn(), findOne: vi.fn(), create: vi.fn((value: Partial<LostFoundClaim>) => value), save: vi.fn(async (value: Partial<LostFoundClaim> | Partial<LostFoundClaim>[]) => value) };
+  // The transaction's manager. Set `locked.report` / `locked.claim` / `locked.existingClaim` per test.
+  const locked: { report: LostFoundReport | null; claim: LostFoundClaim | null; existingClaim: LostFoundClaim | null } = {
+    report: null, claim: null, existingClaim: null,
+  };
+  const manager = {
+    findOne: vi.fn(async (entity: unknown, options: { where: Record<string, unknown> }) => {
+      if (entity === LostFoundReport) return locked.report;
+      if (entity === LostFoundClaim) return 'claimantId' in options.where ? locked.existingClaim : locked.claim;
+      return null;
+    }),
+    update: vi.fn(async () => ({ affected: 0 })),
+    create: vi.fn((_entity: unknown, value: Partial<LostFoundClaim>) => value),
+    save: vi.fn(async (value: Partial<LostFoundClaim>) => ({ ...value, id: 'claim-1' })),
+  };
+  const dataSource = { transaction: vi.fn(async (work: (m: typeof manager) => unknown) => work(manager)) };
   const service = new LostFoundService(
     reports as never,
     users as never,
     claims as never,
-    { transaction: vi.fn() } as never,
+    dataSource as never,
     { create: vi.fn() } as never,
+    { find: vi.fn().mockResolvedValue([]) } as never,
   );
-  return { service, reports, users, claims };
+  return { service, reports, users, claims, manager, locked };
 }
+
+const claim = (overrides: Partial<LostFoundClaim> = {}): LostFoundClaim => ({
+  id: 'claim-1', reportId: 'report-1', claimantId: 'user-3', campus: 'North Campus',
+  proofDetails: 'Distinctive scratch and blue sticker inside the bottle.',
+  status: LostFoundClaimStatus.PENDING, reviewerNote: null, reviewedAt: null,
+  createdAt: new Date('2026-10-15T10:00:00Z'), updatedAt: new Date('2026-10-15T10:00:00Z'), ...overrides,
+});
 
 describe('LostFoundService', () => {
   beforeEach(() => vi.restoreAllMocks());
@@ -90,29 +113,47 @@ describe('LostFoundService', () => {
   });
 
   it('does not allow another user to resolve a report', async () => {
-    const { service, reports } = setup();
-    reports.findOne.mockResolvedValue(report({ reporterId: 'someone-else' }));
+    const { service, manager, locked } = setup();
+    locked.report = report({ reporterId: 'someone-else' });
     await expect(service.resolve('report-1', 'user-1')).rejects.toBeInstanceOf(ForbiddenException);
-    expect(reports.save).not.toHaveBeenCalled();
+    expect(manager.update).not.toHaveBeenCalled();
   });
 
   it('returns not found for a report outside the user campus', async () => {
-    const { service, reports } = setup();
-    reports.findOne.mockResolvedValue(null);
+    const { service, locked } = setup();
+    locked.report = report({ reporterId: 'user-1', campus: 'South Campus' });
     await expect(service.resolve('report-1', 'user-1')).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('resolves under a row lock and rejects the pending claims in the same transaction', async () => {
+    const { service, manager, locked } = setup();
+    locked.report = report({ reporterId: 'user-1' });
+    const result = await service.resolve('report-1', 'user-1');
+    expect(manager.findOne).toHaveBeenCalledWith(LostFoundReport, expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+    expect(manager.update).toHaveBeenCalledWith(LostFoundReport, { id: 'report-1' }, expect.objectContaining({ status: LostFoundStatus.RESOLVED }));
+    expect(manager.update).toHaveBeenCalledWith(
+      LostFoundClaim,
+      { reportId: 'report-1', status: LostFoundClaimStatus.PENDING },
+      expect.objectContaining({ status: LostFoundClaimStatus.REJECTED }),
+    );
+    expect(result.status).toBe(LostFoundStatus.RESOLVED);
+  });
 
+  it('leaves an already resolved report and its claims alone', async () => {
+    const { service, manager, locked } = setup();
+    locked.report = report({ reporterId: 'user-1', status: LostFoundStatus.RESOLVED });
+    await service.resolve('report-1', 'user-1');
+    expect(manager.update).not.toHaveBeenCalled();
+  });
 
   it('submits private ownership evidence for an open found item in the same campus', async () => {
-    const { service, reports, claims } = setup();
-    reports.findOne.mockResolvedValue(report({ reporterId: 'user-2', type: LostFoundType.FOUND }));
-    claims.findOne.mockResolvedValue(null);
-    claims.save.mockImplementation(async (value) => Array.isArray(value) ? value : ({ ...value, id: 'claim-1' }));
+    const { service, manager, locked } = setup();
+    locked.report = report({ reporterId: 'user-2', type: LostFoundType.FOUND });
     const result = await service.submitClaim('report-1', 'user-1', {
       proofDetails: 'It has a small scratch near the bottom and a blue sticker inside.',
     });
-    expect(claims.create).toHaveBeenCalledWith(expect.objectContaining({
+    expect(manager.findOne).toHaveBeenCalledWith(LostFoundReport, expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+    expect(manager.create).toHaveBeenCalledWith(LostFoundClaim, expect.objectContaining({
       reportId: 'report-1', claimantId: 'user-1', campus: 'North Campus', status: LostFoundClaimStatus.PENDING,
     }));
     expect(result).toMatchObject({ id: 'claim-1', status: LostFoundClaimStatus.PENDING });
@@ -120,12 +161,30 @@ describe('LostFoundService', () => {
   });
 
   it('does not allow a report creator to claim their own found item', async () => {
-    const { service, reports, claims } = setup();
-    reports.findOne.mockResolvedValue(report({ reporterId: 'user-1', type: LostFoundType.FOUND }));
+    const { service, manager, locked } = setup();
+    locked.report = report({ reporterId: 'user-1', type: LostFoundType.FOUND });
     await expect(service.submitClaim('report-1', 'user-1', {
       proofDetails: 'This is enough detail to prove that the item is mine.',
     })).rejects.toThrow('You cannot claim your own report');
-    expect(claims.save).not.toHaveBeenCalled();
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses a claim once the locked report is no longer open', async () => {
+    const { service, manager, locked } = setup();
+    locked.report = report({ status: LostFoundStatus.RESOLVED });
+    await expect(service.submitClaim('report-1', 'user-1', {
+      proofDetails: 'It has a small scratch near the bottom and a blue sticker inside.',
+    })).rejects.toBeInstanceOf(NotFoundException);
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('maps a duplicate-key race on the claim insert to 409', async () => {
+    const { service, manager, locked } = setup();
+    locked.report = report();
+    manager.save.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' }));
+    await expect(service.submitClaim('report-1', 'user-1', {
+      proofDetails: 'It has a small scratch near the bottom and a blue sticker inside.',
+    })).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('allows only the report creator to list claims', async () => {
@@ -136,23 +195,38 @@ describe('LostFoundService', () => {
 
 
   it('approves a pending claim only for the report creator and resolves the item', async () => {
-    const { service, reports, claims } = setup();
-    const pendingClaim: LostFoundClaim = {
-      id: 'claim-1', reportId: 'report-1', claimantId: 'user-3', campus: 'North Campus',
-      proofDetails: 'Distinctive scratch and blue sticker inside the bottle.',
-      status: LostFoundClaimStatus.PENDING, reviewerNote: null, reviewedAt: null,
-      createdAt: new Date('2026-10-15T10:00:00Z'), updatedAt: new Date('2026-10-15T10:00:00Z'),
-    };
-    claims.findOne.mockResolvedValue(pendingClaim);
-    claims.find.mockResolvedValue([]);
-    claims.save.mockImplementation(async (value) => Array.isArray(value) ? value : value);
-    reports.findOne.mockResolvedValue(report({ reporterId: 'user-1', status: LostFoundStatus.OPEN }));
+    const { service, manager, locked } = setup();
+    locked.claim = claim();
+    locked.report = report({ reporterId: 'user-1', status: LostFoundStatus.OPEN });
     const result = await service.reviewClaim('claim-1', 'user-1', {
       status: LostFoundClaimStatus.APPROVED,
       reviewerNote: 'Ownership details matched.',
     });
     expect(result).toMatchObject({ status: LostFoundClaimStatus.APPROVED, reviewerNote: 'Ownership details matched.' });
-    expect(reports.save).toHaveBeenCalledWith(expect.objectContaining({ status: LostFoundStatus.RESOLVED }));
+    expect(manager.update).toHaveBeenCalledWith(LostFoundReport, { id: 'report-1' }, expect.objectContaining({ status: LostFoundStatus.RESOLVED }));
+    expect(manager.update).toHaveBeenCalledWith(
+      LostFoundClaim,
+      { reportId: 'report-1', status: LostFoundClaimStatus.PENDING },
+      expect.objectContaining({ status: LostFoundClaimStatus.REJECTED, reviewerNote: 'Another claim was approved for this item.' }),
+    );
+  });
+
+  it('rejecting a claim leaves the report open and other claims pending', async () => {
+    const { service, manager, locked } = setup();
+    locked.claim = claim();
+    locked.report = report({ reporterId: 'user-1' });
+    await service.reviewClaim('claim-1', 'user-1', { status: LostFoundClaimStatus.REJECTED });
+    expect(manager.update).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledWith(LostFoundClaim, { id: 'claim-1' }, expect.objectContaining({ status: LostFoundClaimStatus.REJECTED }));
+  });
+
+  it('refuses a claim that was decided while waiting for the report lock', async () => {
+    const { service, manager, locked } = setup();
+    locked.claim = claim({ status: LostFoundClaimStatus.REJECTED });
+    locked.report = report({ reporterId: 'user-1' });
+    await expect(service.reviewClaim('claim-1', 'user-1', { status: LostFoundClaimStatus.APPROVED }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(manager.update).not.toHaveBeenCalled();
   });
 
   it('scores an identical opposite-type report 100 with a full breakdown and no reporter identifiers', async () => {

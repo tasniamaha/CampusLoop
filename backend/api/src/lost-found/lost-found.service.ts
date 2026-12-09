@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository, type EntityManager } from 'typeorm';
+import { isDuplicateEntry } from '../common/db-errors.js';
 import { ImageStorageService } from '../images/image-storage.service.js';
 import { detectImageType } from '../images/image-type.js';
 import { MAX_IMAGES_PER_ITEM } from '../images/image-limits.js';
@@ -299,32 +300,59 @@ export class LostFoundService {
     return ranked.map(({ score, reasons, breakdown }, i) => ({ report: responses[i], score, reasons, breakdown }));
   }
 
+  /**
+   * Locks a report row for a claim decision. Every path that changes a report's claims or status
+   * (submit, review, resolve) takes this lock first, so they run one at a time per report and
+   * never leave a pending claim on a resolved report.
+   */
+  private lockReport(m: EntityManager, reportId: string) {
+    return m.findOne(LostFoundReport, { where: { id: reportId }, lock: { mode: 'pessimistic_write' } });
+  }
+
+  /** Rejects every still-pending claim on a report. Call it under lockReport(). */
+  private async rejectPendingClaims(m: EntityManager, reportId: string, reviewedAt: Date, reviewerNote: string) {
+    const result = await m.update(
+      LostFoundClaim,
+      { reportId, status: LostFoundClaimStatus.PENDING },
+      { status: LostFoundClaimStatus.REJECTED, reviewerNote, reviewedAt },
+    );
+    return result.affected ?? 0;
+  }
+
   async submitClaim(reportId: string, userId: string, dto: CreateLostFoundClaimDto) {
     const campus = await this.getCampus(userId);
-    const report = await this.reports.findOne({
-      where: { id: reportId, campus, status: LostFoundStatus.OPEN },
-    });
-    if (!report) throw new NotFoundException('Open campus lost-and-found report not found');
-    if (report.type !== LostFoundType.FOUND) {
-      throw new BadRequestException('Claims can only be submitted for found items');
-    }
-    if (report.reporterId === userId) {
-      throw new BadRequestException('You cannot claim your own report');
-    }
-    const existing = await this.claims.findOne({ where: { reportId, claimantId: userId } });
-    if (existing) throw new ConflictException('You have already submitted a claim for this item');
+    try {
+      const saved = await this.dataSource.transaction(async (m) => {
+        // Waits for a review or resolve in progress, then sees the report's current status.
+        const report = await this.lockReport(m, reportId);
+        if (!report || report.campus !== campus || report.status !== LostFoundStatus.OPEN) {
+          throw new NotFoundException('Open campus lost-and-found report not found');
+        }
+        if (report.type !== LostFoundType.FOUND) {
+          throw new BadRequestException('Claims can only be submitted for found items');
+        }
+        if (report.reporterId === userId) {
+          throw new BadRequestException('You cannot claim your own report');
+        }
+        const existing = await m.findOne(LostFoundClaim, { where: { reportId, claimantId: userId } });
+        if (existing) throw new ConflictException('You have already submitted a claim for this item');
 
-    const claim = this.claims.create({
-      reportId,
-      claimantId: userId,
-      campus,
-      proofDetails: dto.proofDetails.trim(),
-      status: LostFoundClaimStatus.PENDING,
-      reviewerNote: null,
-      reviewedAt: null,
-    });
-    const saved = await this.claims.save(claim);
-    return this.claimResponse(saved, true);
+        return m.save(m.create(LostFoundClaim, {
+          reportId,
+          claimantId: userId,
+          campus,
+          proofDetails: dto.proofDetails.trim(),
+          status: LostFoundClaimStatus.PENDING,
+          reviewerNote: null,
+          reviewedAt: null,
+        }));
+      });
+      return this.claimResponse(saved, true);
+    } catch (err) {
+      // UQ_lost_found_claim_report_claimant is the last word on duplicates.
+      if (isDuplicateEntry(err)) throw new ConflictException('You have already submitted a claim for this item');
+      throw err;
+    }
   }
 
   async listClaims(reportId: string, userId: string) {
@@ -343,44 +371,42 @@ export class LostFoundService {
 
   async reviewClaim(claimId: string, userId: string, dto: ReviewLostFoundClaimDto) {
     const campus = await this.getCampus(userId);
-    const claim = await this.claims.findOne({ where: { id: claimId, campus } });
-    if (!claim) throw new NotFoundException('Claim not found');
+    const claim = await this.dataSource.transaction(async (m) => {
+      const found = await m.findOne(LostFoundClaim, { where: { id: claimId, campus } });
+      if (!found) throw new NotFoundException('Claim not found');
 
-    const report = await this.reports.findOne({ where: { id: claim.reportId, campus } });
-    if (!report) throw new NotFoundException('Lost-and-found report not found');
-    if (report.reporterId !== userId) {
-      throw new ForbiddenException('Only the report creator can review claims');
-    }
-    if (claim.status !== LostFoundClaimStatus.PENDING) {
-      throw new ConflictException('This claim has already been reviewed');
-    }
-    if (report.status !== LostFoundStatus.OPEN) {
-      throw new ConflictException('This item is no longer open for claims');
-    }
-
-    claim.status = dto.status;
-    claim.reviewerNote = dto.reviewerNote?.trim() || null;
-    claim.reviewedAt = new Date();
-    await this.claims.save(claim);
-
-    if (dto.status === LostFoundClaimStatus.APPROVED) {
-      report.status = LostFoundStatus.RESOLVED;
-      report.resolvedAt = new Date();
-      await this.reports.save(report);
-      // Once ownership is verified, close any competing pending claims.
-      const pendingClaims = await this.claims.find({
-        where: { reportId: report.id, campus, status: LostFoundClaimStatus.PENDING },
-      });
-      if (pendingClaims.length) {
-        const reviewedAt = new Date();
-        await this.claims.save(pendingClaims.map((pending) => ({
-          ...pending,
-          status: LostFoundClaimStatus.REJECTED,
-          reviewerNote: 'Another claim was approved for this item.',
-          reviewedAt,
-        })));
+      // Lock the report first (the same order as submitClaim and resolve), then re-read the claim
+      // under that lock: a concurrent review of this report has committed or not started.
+      const report = await this.lockReport(m, found.reportId);
+      if (!report || report.campus !== campus) throw new NotFoundException('Lost-and-found report not found');
+      if (report.reporterId !== userId) {
+        throw new ForbiddenException('Only the report creator can review claims');
       }
-    }
+      const current = await m.findOne(LostFoundClaim, { where: { id: claimId }, lock: { mode: 'pessimistic_write' } });
+      if (!current || current.status !== LostFoundClaimStatus.PENDING) {
+        throw new ConflictException('This claim has already been reviewed');
+      }
+      if (report.status !== LostFoundStatus.OPEN) {
+        throw new ConflictException('This item is no longer open for claims');
+      }
+
+      const reviewedAt = new Date();
+      current.status = dto.status;
+      current.reviewerNote = dto.reviewerNote?.trim() || null;
+      current.reviewedAt = reviewedAt;
+      await m.update(
+        LostFoundClaim,
+        { id: current.id },
+        { status: current.status, reviewerNote: current.reviewerNote, reviewedAt },
+      );
+
+      if (dto.status === LostFoundClaimStatus.APPROVED) {
+        await m.update(LostFoundReport, { id: report.id }, { status: LostFoundStatus.RESOLVED, resolvedAt: reviewedAt });
+        // Once ownership is verified, close any competing pending claims.
+        await this.rejectPendingClaims(m, report.id, reviewedAt, 'Another claim was approved for this item.');
+      }
+      return current;
+    });
     return this.claimResponse(claim, true);
   }
 
@@ -401,16 +427,22 @@ export class LostFoundService {
 
   async resolve(id: string, userId: string) {
     const campus = await this.getCampus(userId);
-    const report = await this.reports.findOne({ where: { id, campus } });
-    if (!report) throw new NotFoundException('Lost-and-found report not found');
-    if (report.reporterId !== userId) {
-      throw new ForbiddenException('Only the person who created this report can resolve it');
-    }
-    if (report.status !== LostFoundStatus.RESOLVED) {
-      report.status = LostFoundStatus.RESOLVED;
-      report.resolvedAt = new Date();
-      await this.reports.save(report);
-    }
+    const report = await this.dataSource.transaction(async (m) => {
+      const locked = await this.lockReport(m, id);
+      if (!locked || locked.campus !== campus) throw new NotFoundException('Lost-and-found report not found');
+      if (locked.reporterId !== userId) {
+        throw new ForbiddenException('Only the person who created this report can resolve it');
+      }
+      if (locked.status !== LostFoundStatus.RESOLVED) {
+        const resolvedAt = new Date();
+        await m.update(LostFoundReport, { id: locked.id }, { status: LostFoundStatus.RESOLVED, resolvedAt });
+        // A resolved report takes no more decisions, so no claim may stay pending on it.
+        await this.rejectPendingClaims(m, locked.id, resolvedAt, 'The finder closed this report without approving this claim.');
+        locked.status = LostFoundStatus.RESOLVED;
+        locked.resolvedAt = resolvedAt;
+      }
+      return locked;
+    });
     const photos = await this.photosFor([report.id]);
     return publicReport(report, photos.get(report.id) ?? [], true);
   }
