@@ -37,7 +37,7 @@ export function preparePhotos(files: File[], alreadyAdded: number): { added: Pen
   const room = Math.max(MAX_PHOTOS - alreadyAdded, 0);
   if (valid.length > room) {
     const skipped = valid.length - room;
-    errors.push(`A report can have at most ${MAX_PHOTOS} photos. ${skipped} photo${skipped === 1 ? ' was' : 's were'} not added.`);
+    errors.push(`You can add at most ${MAX_PHOTOS} photos. ${skipped} photo${skipped === 1 ? ' was' : 's were'} not added.`);
   }
   const added = valid.slice(0, room).map((file) => ({
     key: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2)}`,

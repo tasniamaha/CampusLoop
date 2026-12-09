@@ -2,9 +2,10 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { call, json } from '../../lib/api-client';
+import CreateResourceDialog from '../../components/resources/CreateResourceDialog';
 
 type Category = { id: string; name: string; slug: string };
 type Resource = {
@@ -40,8 +41,6 @@ export default function ResourcesPage() {
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [formError, setFormError] = useState('');
 
   const loadCategories = useCallback(async () => {
     const result = await call<Category[]>('/resource-categories');
@@ -120,31 +119,6 @@ export default function ResourcesPage() {
     finally { setBusyId(''); }
   }
 
-  async function createResource(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setCreating(true); setFormError(''); setNotice('');
-    const data = new FormData(event.currentTarget);
-    const payload = {
-      title: String(data.get('title') || '').trim(),
-      description: String(data.get('description') || '').trim(),
-      categoryId: String(data.get('categoryId') || ''),
-      itemCondition: String(data.get('itemCondition') || 'good'),
-      maxLoanDays: Number(data.get('maxLoanDays') || 7),
-      pickupLocation: String(data.get('pickupLocation') || '').trim(),
-      borrowingRules: String(data.get('borrowingRules') || '').trim(),
-    };
-    try {
-      const result = await call('/resources', json('POST', payload));
-      if (!result.ok) {
-        if (result.status === 401) { router.replace('/login'); return; }
-        throw new Error(result.message);
-      }
-      setShowCreate(false); setMode('mine'); setQuery(''); setCategory(''); setCondition('');
-      setNotice('Your resource has been listed.');
-      await loadResources();
-    } catch (e) { setFormError(e instanceof Error ? e.message : 'Could not create the listing.'); }
-    finally { setCreating(false); }
-  }
-
   const availableCount = useMemo(() => resources.filter((r) => r.available).length, [resources]);
 
   return (
@@ -159,7 +133,7 @@ export default function ResourcesPage() {
               <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">Useful things, shared.</h1>
               <p className="mt-3 max-w-xl text-sm leading-6 text-emerald-100/80 md:text-base">Borrow course essentials from fellow students, or list something you can share. Keep it local, simple, and student-powered.</p>
             </div>
-            <button className="relative shrink-0 rounded-xl bg-white px-5 py-3 text-sm font-bold text-emerald-950 shadow-sm transition hover:bg-emerald-50" onClick={() => { setFormError(''); setShowCreate(true); }}>＋ List a resource</button>
+            <button className="relative shrink-0 rounded-xl bg-white px-5 py-3 text-sm font-bold text-emerald-950 shadow-sm transition hover:bg-emerald-50" onClick={() => setShowCreate(true)}>＋ List a resource</button>
           </div>
           <div className="relative mt-8 grid max-w-xl grid-cols-2 gap-3">
             <div className="rounded-2xl border border-white/10 bg-white/10 p-4"><p className="text-2xl font-semibold">{resources.length}</p><p className="mt-1 text-xs text-emerald-100/75">Resources in this view</p></div>
@@ -227,21 +201,7 @@ export default function ResourcesPage() {
         </section>
       </div>
 
-      {showCreate && <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-sm sm:items-center sm:p-5" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}>
-        <section role="dialog" aria-modal="true" aria-labelledby="create-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl sm:p-8">
-          <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Share with students</p><h2 id="create-title" className="mt-1 text-2xl font-semibold">List a resource</h2><p className="mt-2 text-sm text-slate-500">Add the basics. You can share pickup details with the borrower.</p></div><button aria-label="Close dialog" onClick={() => setShowCreate(false)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">✕</button></div>
-          <form onSubmit={createResource} className="mt-6 space-y-4">
-            <div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-title">Resource name *</label><input id="resource-title" name="title" className={inputClass} placeholder="e.g. Casio scientific calculator" minLength={2} maxLength={150} required /></div>
-            <div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-category">Category *</label><select id="resource-category" name="categoryId" className={inputClass} required defaultValue=""><option value="" disabled>Select a category</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>{categories.length === 0 && <p className="mt-1 text-xs text-amber-700">No categories were returned by the API. Check whether resource categories are seeded in the database.</p>}</div>
-            <div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-description">Description</label><textarea id="resource-description" name="description" className={inputClass} rows={3} maxLength={2000} placeholder="Condition, included accessories, or useful details…" /></div>
-            <div className="grid gap-4 sm:grid-cols-2"><div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-condition">Condition</label><select id="resource-condition" name="itemCondition" className={inputClass} defaultValue="good"><option value="new">New</option><option value="good">Good</option><option value="fair">Fair</option><option value="worn">Worn</option></select></div><div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-days">Max loan duration</label><select id="resource-days" name="maxLoanDays" className={inputClass} defaultValue="7">{[1,2,3,5,7,10,14,21,30].map((n) => <option key={n} value={n}>{n} {n === 1 ? 'day' : 'days'}</option>)}</select></div></div>
-            <div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-pickup">Pickup location</label><input id="resource-pickup" name="pickupLocation" className={inputClass} maxLength={150} placeholder="e.g. Department building lobby" /></div>
-            <div><label className="mb-1.5 block text-sm font-semibold" htmlFor="resource-rules">Borrowing rules</label><textarea id="resource-rules" name="borrowingRules" className={inputClass} rows={2} maxLength={1000} placeholder="Any conditions for borrowing…" /></div>
-            {formError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-700">{formError}</p>}
-            <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end"><button type="button" onClick={() => setShowCreate(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button><button className={buttonClass} type="submit" disabled={creating || categories.length === 0}>{creating ? 'Publishing…' : 'Publish listing'}</button></div>
-          </form>
-        </section>
-      </div>}
+      {showCreate && <CreateResourceDialog categories={categories} onClose={() => setShowCreate(false)} />}
     </main>
   );
 }

@@ -2,6 +2,7 @@
 
 import { call, firstParam, json, parsePage, type RawSearchParams } from './api-client';
 import type { MatchBreakdown } from './match-display';
+import { uploadPhotoTo } from './upload-photo';
 
 export { readError, type ApiResult } from './api-client';
 
@@ -163,35 +164,8 @@ export const reviewClaim = (claimId: string, status: 'approved' | 'rejected', re
 export const resolveReport = (id: string) =>
   call<Report>(`/lost-found/${encodeURIComponent(id)}/resolve`, { method: 'PATCH' });
 
-export type UploadResult = { ok: true } | { ok: false; status: number; message: string };
+export type { UploadResult } from './upload-photo';
 
-/**
- * One photo per request: keeps each request small and gives real progress (fetch has no upload
- * progress). On failure, `message` reads after the file name, e.g. `"x.gif" is not a supported image...`.
- */
-export function uploadPhoto(reportId: string, file: File, onProgress: (percent: number) => void): Promise<UploadResult> {
-  return new Promise((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/backend/lost-found/${encodeURIComponent(reportId)}/photos`);
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve({ ok: true });
-      let message = `Upload failed (${xhr.status})`;
-      try {
-        const body = JSON.parse(xhr.responseText) as { message?: string | string[] };
-        if (body.message) message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
-      } catch {
-        /* not JSON */
-      }
-      if (xhr.status === 413) message = 'is larger than 5 MB.';
-      // The API numbers files within a request; each request carries exactly one.
-      resolve({ ok: false, status: xhr.status, message: message.replace(/^File #1 /, '') });
-    };
-    xhr.onerror = () => resolve({ ok: false, status: 0, message: 'could not be uploaded. Check your connection and try again.' });
-    const form = new FormData();
-    form.append('files', file);
-    xhr.send(form);
-  });
-}
+/** Uploads one photo to a report (see uploadPhotoTo for the error wording). */
+export const uploadPhoto = (reportId: string, file: File, onProgress: (percent: number) => void) =>
+  uploadPhotoTo(`/lost-found/${encodeURIComponent(reportId)}/photos`, file, onProgress);
