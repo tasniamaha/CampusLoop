@@ -42,7 +42,8 @@ export type MyClaim = {
 /** A claim as the finder sees it when reviewing. */
 export type Claim = MyClaim & { claimantId: string; proofDetails: string };
 
-export type ReportDetail = Report & { isMine: boolean; myClaim: MyClaim | null };
+/** `canReviewClaims`: the finder, a moderator on the report's campus, or an admin. Display only. */
+export type ReportDetail = Report & { isMine: boolean; myClaim: MyClaim | null; canReviewClaims: boolean };
 
 /** GET /lost-found/mine: only the caller's own reports and claims, each capped at 100 (newest first). */
 export type MyActivity = {

@@ -201,7 +201,7 @@ export default function ReportDetail({ id, submitted }: { id: string; submitted:
         {report.myClaim && (
           <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm">
             <p className="font-medium">Your claim: {CLAIM_STATUS_LABEL[report.myClaim.status] ?? report.myClaim.status}</p>
-            {report.myClaim.reviewerNote && <p className="mt-1 text-slate-600">Note from the finder: {report.myClaim.reviewerNote}</p>}
+            {report.myClaim.reviewerNote && <p className="mt-1 text-slate-600">Note from the reviewer: {report.myClaim.reviewerNote}</p>}
           </div>
         )}
 
@@ -211,7 +211,8 @@ export default function ReportDetail({ id, submitted }: { id: string; submitted:
               {busyAction === 'claim' ? 'Submitting claim...' : 'Claim this item'}
             </button>
           )}
-          {report.type === 'found' && report.isMine && (
+          {/* The finder, a campus moderator or an admin. Cosmetic: the API decides who may review. */}
+          {report.type === 'found' && report.canReviewClaims && (
             <button type="button" disabled={busyAction !== null} onClick={() => void loadClaims()} className="rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50">
               {busyAction === 'claims' ? 'Loading claims...' : 'Review ownership claims'}
             </button>

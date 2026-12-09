@@ -35,6 +35,7 @@ function setup() {
     save: vi.fn(async (value: Partial<LostFoundClaim>) => ({ ...value, id: 'claim-1' })),
   };
   const dataSource = { transaction: vi.fn(async (work: (m: typeof manager) => unknown) => work(manager)) };
+  const audit = { record: vi.fn(async () => undefined) };
   const service = new LostFoundService(
     reports as never,
     users as never,
@@ -42,8 +43,10 @@ function setup() {
     dataSource as never,
     { create: vi.fn() } as never,
     { find: vi.fn().mockResolvedValue([]) } as never,
+    {} as never,
+    audit as never,
   );
-  return { service, reports, users, claims, manager, locked };
+  return { service, reports, users, claims, manager, locked, audit };
 }
 
 const claim = (overrides: Partial<LostFoundClaim> = {}): LostFoundClaim => ({
@@ -187,7 +190,7 @@ describe('LostFoundService', () => {
     })).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('allows only the report creator to list claims', async () => {
+  it('does not let another student on the campus list claims', async () => {
     const { service, reports } = setup();
     reports.findOne.mockResolvedValue(report({ reporterId: 'different-user' }));
     await expect(service.listClaims('report-1', 'user-1')).rejects.toBeInstanceOf(ForbiddenException);
@@ -209,6 +212,54 @@ describe('LostFoundService', () => {
       { reportId: 'report-1', status: LostFoundClaimStatus.PENDING },
       expect.objectContaining({ status: LostFoundClaimStatus.REJECTED, reviewerNote: 'Another claim was approved for this item.' }),
     );
+  });
+
+  it('audits every review with the decision and ids, never the proof or the note', async () => {
+    const { service, manager, locked, audit } = setup();
+    locked.claim = claim();
+    locked.report = report({ reporterId: 'user-1' });
+    manager.update.mockResolvedValue({ affected: 2 });
+    await service.reviewClaim('claim-1', 'user-1', { status: LostFoundClaimStatus.APPROVED, reviewerNote: 'Matched the sticker.' });
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(manager, {
+      actorId: 'user-1',
+      action: 'lost_found.claim_reviewed',
+      targetType: 'lost_found_claim',
+      targetId: 'claim-1',
+      metadata: { decision: 'approved', reportId: 'report-1', claimId: 'claim-1', reviewerRole: 'finder', autoRejected: 2 },
+    });
+    expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(/sticker/);
+  });
+
+  it('lets a moderator on the report campus review, and records the role', async () => {
+    const { service, users, locked, audit } = setup();
+    users.findOne.mockResolvedValue({ id: 'mod-1', campus: 'North Campus', role: 'moderator' });
+    locked.claim = claim();
+    locked.report = report({ reporterId: 'user-2' });
+    await service.reviewClaim('claim-1', 'mod-1', { status: LostFoundClaimStatus.REJECTED });
+    expect(audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actorId: 'mod-1', metadata: expect.objectContaining({ reviewerRole: 'moderator', decision: 'rejected' }),
+    }));
+  });
+
+  it('hides a claim on another campus from a moderator', async () => {
+    const { service, users, locked, manager } = setup();
+    users.findOne.mockResolvedValue({ id: 'mod-2', campus: 'South Campus', role: 'moderator' });
+    locked.claim = claim();
+    locked.report = report({ reporterId: 'user-2' });
+    await expect(service.reviewClaim('claim-1', 'mod-2', { status: LostFoundClaimStatus.APPROVED }))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(manager.update).not.toHaveBeenCalled();
+  });
+
+  it('does not let a moderator review their own claim', async () => {
+    const { service, users, locked, manager } = setup();
+    users.findOne.mockResolvedValue({ id: 'user-3', campus: 'North Campus', role: 'moderator' });
+    locked.claim = claim({ claimantId: 'user-3' });
+    locked.report = report({ reporterId: 'user-2' });
+    await expect(service.reviewClaim('claim-1', 'user-3', { status: LostFoundClaimStatus.APPROVED }))
+      .rejects.toThrow('You cannot review your own claim');
+    expect(manager.update).not.toHaveBeenCalled();
   });
 
   it('rejecting a claim leaves the report open and other claims pending', async () => {

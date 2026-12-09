@@ -182,6 +182,108 @@ describe('claim concurrency (report row lock)', () => {
   }, 120_000);
 });
 
+type AuditRow = { actorId: string; targetId: string; metadata: string | Record<string, unknown> };
+async function auditFor(claimId: string) {
+  const rows = (await ds.query(
+    `SELECT actorId, targetId, metadata FROM audit_logs WHERE action = 'lost_found.claim_reviewed' AND targetId = ?`,
+    [claimId],
+  )) as AuditRow[];
+  return rows.map((r) => ({ ...r, metadata: typeof r.metadata === 'string' ? (JSON.parse(r.metadata) as Record<string, unknown>) : r.metadata }));
+}
+
+describe('who may list and review claims (HTTP)', () => {
+  const OTHER_CAMPUS = `lfc-south-${RUN}`;
+  let finder: Actor;
+  let bystander: Actor;
+  let moderator: Actor;
+  let otherModerator: Actor;
+  let admin: Actor;
+  let report: LostFoundReport;
+  let claimA: LostFoundClaim;
+  let claimB: LostFoundClaim;
+
+  beforeAll(async () => {
+    finder = await actor();
+    bystander = await actor();
+    moderator = await actor({ role: UserRole.MODERATOR });
+    otherModerator = await actor({ role: UserRole.MODERATOR, campus: OTHER_CAMPUS });
+    admin = await actor({ role: UserRole.ADMIN, campus: OTHER_CAMPUS });
+    report = await seedReport(finder.id);
+    claimA = await seedClaim(report.id, (await seedUser()).id);
+    claimB = await seedClaim(report.id, (await seedUser()).id);
+  });
+
+  it('requires authentication and a valid body', async () => {
+    await as('get', `/lost-found/${report.id}/claims`).expect(401);
+    await as('patch', `/lost-found/claims/${claimA.id}/review`).send({ status: 'approved' }).expect(401);
+    await as('patch', `/lost-found/claims/${claimA.id}/review`, moderator).send({ status: 'maybe' }).expect(400);
+    await as('patch', `/lost-found/claims/${claimA.id}/review`, moderator).send({ status: 'approved', claimantId: finder.id }).expect(400);
+  });
+
+  it('a same-campus student who is not the finder gets 403 and sees canReviewClaims false', async () => {
+    await as('get', `/lost-found/${report.id}/claims`, bystander).expect(403);
+    await as('patch', `/lost-found/claims/${claimA.id}/review`, bystander).send({ status: 'approved' }).expect(403);
+    const res = await as('get', `/lost-found/${report.id}`, bystander).expect(200);
+    expect(res.body.canReviewClaims).toBe(false);
+  });
+
+  it('a moderator on another campus gets 404', async () => {
+    await as('get', `/lost-found/${report.id}/claims`, otherModerator).expect(404);
+    await as('patch', `/lost-found/claims/${claimA.id}/review`, otherModerator).send({ status: 'approved' }).expect(404);
+  });
+
+  it('the finder and a same-campus moderator see canReviewClaims true; the moderator sees the proof', async () => {
+    expect((await as('get', `/lost-found/${report.id}`, finder).expect(200)).body.canReviewClaims).toBe(true);
+    expect((await as('get', `/lost-found/${report.id}`, moderator).expect(200)).body.canReviewClaims).toBe(true);
+    const res = await as('get', `/lost-found/${report.id}/claims`, moderator).expect(200);
+    const listed = res.body as { id: string; proofDetails: string }[];
+    expect(listed.map((c) => c.id).sort()).toEqual([claimA.id, claimB.id].sort());
+    expect(listed[0].proofDetails).toBe(PROOF);
+  });
+
+  it('a same-campus moderator rejects a claim, and the review is audited without the proof', async () => {
+    const res = await as('patch', `/lost-found/claims/${claimA.id}/review`, moderator)
+      .send({ status: 'rejected', reviewerNote: 'Proof did not match.' })
+      .expect(200);
+    expect(res.body.status).toBe('rejected');
+    expect(await statusOf(report.id)).toBe(LostFoundStatus.OPEN);
+    const audit = await auditFor(claimA.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].actorId).toBe(moderator.id);
+    expect(audit[0].metadata).toEqual({ decision: 'rejected', reportId: report.id, claimId: claimA.id, reviewerRole: 'moderator', autoRejected: 0 });
+    expect(JSON.stringify(audit[0])).not.toContain(PROOF);
+  });
+
+  it('an admin on another campus approves a claim, which resolves the report, audited', async () => {
+    await as('patch', `/lost-found/claims/${claimB.id}/review`, admin).send({ status: 'approved' }).expect(200);
+    expect(await statusOf(report.id)).toBe(LostFoundStatus.RESOLVED);
+    const audit = await auditFor(claimB.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorId: admin.id, metadata: { decision: 'approved', reviewerRole: 'admin' } });
+  });
+
+  it('a reviewed claim cannot be reviewed again', async () => {
+    await as('patch', `/lost-found/claims/${claimA.id}/review`, finder).send({ status: 'approved' }).expect(409);
+  });
+
+  it("the finder's own review is audited as the finder", async () => {
+    const own = await seedReport(finder.id);
+    const pending = await seedClaim(own.id, (await seedUser()).id);
+    await as('patch', `/lost-found/claims/${pending.id}/review`, finder).send({ status: 'approved' }).expect(200);
+    const audit = await auditFor(pending.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorId: finder.id, metadata: { decision: 'approved', reportId: own.id, reviewerRole: 'finder' } });
+  });
+
+  it('a moderator cannot review their own claim', async () => {
+    const other = await seedReport(finder.id);
+    const own = await seedClaim(other.id, moderator.id);
+    await as('patch', `/lost-found/claims/${own.id}/review`, moderator).send({ status: 'approved' }).expect(403);
+    expect((await ds.getRepository(LostFoundClaim).findOneByOrFail({ id: own.id })).status).toBe(LostFoundClaimStatus.PENDING);
+    expect(await auditFor(own.id)).toHaveLength(0);
+  });
+});
+
 describe('PATCH /lost-found/:id/resolve', () => {
   it('rejects the pending claims with a note, and later claims and reviews are refused', async () => {
     const finder = await actor();

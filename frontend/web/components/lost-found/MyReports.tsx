@@ -82,7 +82,7 @@ export default function MyReports() {
                   <p className="mt-2 text-sm">
                     <span className="font-medium">Your claim:</span> {CLAIM_STATUS_LABEL[claim.status] ?? claim.status}
                   </p>
-                  {claim.reviewerNote && <p className="mt-1 text-sm text-slate-600">Note from the finder: {claim.reviewerNote}</p>}
+                  {claim.reviewerNote && <p className="mt-1 text-sm text-slate-600">Note from the reviewer: {claim.reviewerNote}</p>}
                 </ReportRow>
               </li>
             ))}

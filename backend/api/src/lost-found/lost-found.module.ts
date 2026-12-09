@@ -8,11 +8,13 @@ import { ImagesModule } from '../images/images.module.js';
 import { LostFoundController } from './lost-found.controller.js';
 import { LostFoundService } from './lost-found.service.js';
 import { ReportsModule } from '../reports/reports.module.js';
+import { AuditModule } from '../audit/audit.module.js';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([LostFoundReport, LostFoundClaim, LostFoundPhoto, User]),
     ReportsModule,
+    AuditModule,
     ImagesModule,
   ],
   controllers: [LostFoundController],

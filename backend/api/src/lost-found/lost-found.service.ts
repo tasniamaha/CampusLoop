@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository, type EntityManager } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
 import { isDuplicateEntry } from '../common/db-errors.js';
 import { ImageStorageService } from '../images/image-storage.service.js';
 import { detectImageType } from '../images/image-type.js';
@@ -16,6 +17,7 @@ import { sanitizeImage, type SanitizedImage } from '../images/sanitize-image.js'
 import type { UploadedImageFile } from '../images/uploaded-file.js';
 import { LostFoundPhoto } from './entities/lost-found-photo.entity.js';
 import { canViewPhotos, canViewReport, type PhotoViewer } from './photo-access.js';
+import { canReviewClaims, claimDenial } from './claim-access.js';
 import { ITEM_DATE_GRACE_DAYS, MAX_ITEM_WINDOW_DAYS } from './lost-found-attributes.js';
 import { MATCH_LIMIT, rankMatches } from './matching/match-scorer.js';
 import { User } from '../users/entities/user.entity.js';
@@ -105,7 +107,15 @@ export class LostFoundService {
     @InjectRepository(LostFoundPhoto)
     private readonly photos: Repository<LostFoundPhoto>,
     private readonly storage: ImageStorageService,
+    private readonly audit: AuditService,
   ) {}
+
+  /** Throws unless canReviewClaims allows the viewer; see claimDenial for which status. */
+  private assertCanReviewClaims(report: LostFoundReport, viewer: PhotoViewer, notFoundMessage: string) {
+    if (canReviewClaims(report, viewer)) return;
+    if (claimDenial(report, viewer) === 'not-found') throw new NotFoundException(notFoundMessage);
+    throw new ForbiddenException('Only the report creator or a moderator can review claims');
+  }
 
   private readonly logger = new Logger(LostFoundService.name);
 
@@ -255,6 +265,8 @@ export class LostFoundService {
       ...response,
       isMine: report.reporterId === viewer.id,
       myClaim: myClaim ? this.claimResponse(myClaim) : null,
+      /** True for the finder, a moderator on the report's campus and admins (canReviewClaims). */
+      canReviewClaims: canReviewClaims(report, viewer),
     };
   }
 
@@ -356,32 +368,34 @@ export class LostFoundService {
   }
 
   async listClaims(reportId: string, userId: string) {
-    const campus = await this.getCampus(userId);
-    const report = await this.reports.findOne({ where: { id: reportId, campus } });
+    const viewer = await this.getViewer(userId);
+    const report = await this.reports.findOne({ where: { id: reportId } });
     if (!report) throw new NotFoundException('Lost-and-found report not found');
-    if (report.reporterId !== userId) {
-      throw new ForbiddenException('Only the report creator can review claims');
-    }
+    this.assertCanReviewClaims(report, viewer, 'Lost-and-found report not found');
     const claims = await this.claims.find({
-      where: { reportId, campus },
+      where: { reportId },
       order: { createdAt: 'DESC' },
     });
     return claims.map((claim) => this.claimResponse(claim, true));
   }
 
+  /**
+   * Approve or reject a claim: the finder, a moderator on the report's campus, or an admin
+   * (canReviewClaims), never the claimant. Every review is audited as lost_found.claim_reviewed,
+   * without the proof text.
+   */
   async reviewClaim(claimId: string, userId: string, dto: ReviewLostFoundClaimDto) {
-    const campus = await this.getCampus(userId);
+    const viewer = await this.getViewer(userId);
     const claim = await this.dataSource.transaction(async (m) => {
-      const found = await m.findOne(LostFoundClaim, { where: { id: claimId, campus } });
+      const found = await m.findOne(LostFoundClaim, { where: { id: claimId } });
       if (!found) throw new NotFoundException('Claim not found');
 
       // Lock the report first (the same order as submitClaim and resolve), then re-read the claim
       // under that lock: a concurrent review of this report has committed or not started.
       const report = await this.lockReport(m, found.reportId);
-      if (!report || report.campus !== campus) throw new NotFoundException('Lost-and-found report not found');
-      if (report.reporterId !== userId) {
-        throw new ForbiddenException('Only the report creator can review claims');
-      }
+      if (!report) throw new NotFoundException('Claim not found');
+      this.assertCanReviewClaims(report, viewer, 'Claim not found');
+      if (found.claimantId === viewer.id) throw new ForbiddenException('You cannot review your own claim');
       const current = await m.findOne(LostFoundClaim, { where: { id: claimId }, lock: { mode: 'pessimistic_write' } });
       if (!current || current.status !== LostFoundClaimStatus.PENDING) {
         throw new ConflictException('This claim has already been reviewed');
@@ -400,11 +414,26 @@ export class LostFoundService {
         { status: current.status, reviewerNote: current.reviewerNote, reviewedAt },
       );
 
+      let autoRejected = 0;
       if (dto.status === LostFoundClaimStatus.APPROVED) {
         await m.update(LostFoundReport, { id: report.id }, { status: LostFoundStatus.RESOLVED, resolvedAt: reviewedAt });
         // Once ownership is verified, close any competing pending claims.
-        await this.rejectPendingClaims(m, report.id, reviewedAt, 'Another claim was approved for this item.');
+        autoRejected = await this.rejectPendingClaims(m, report.id, reviewedAt, 'Another claim was approved for this item.');
       }
+      await this.audit.record(m, {
+        actorId: viewer.id,
+        action: 'lost_found.claim_reviewed',
+        targetType: 'lost_found_claim',
+        targetId: current.id,
+        // Never the proof text or the reviewer note: both can identify the item's owner.
+        metadata: {
+          decision: dto.status,
+          reportId: report.id,
+          claimId: current.id,
+          reviewerRole: report.reporterId === viewer.id ? 'finder' : viewer.role,
+          autoRejected,
+        },
+      });
       return current;
     });
     return this.claimResponse(claim, true);
