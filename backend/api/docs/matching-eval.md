@@ -23,7 +23,9 @@ the original free-text categories as a diagnostic.
 **No improvement over the baseline is claimed on the hand-written set.** Its R@5 and MRR lead is about one query's
 worth (one query moves MRR by up to 0.050). With the migration table alone and none of the 16 chosen categories, the
 scorer's MRR is 0.741 against the baseline's 0.733; the chosen categories, which were not blind, add
-0.042. On synthetic data the scorer leads even at the lower bound (a), but that data is optimistic (see the note at the top).
+0.042. The table-only result is not independent of the test data either: the migration table was
+written from the category values in these sets (see Category mapping under Datasets). On synthetic data the scorer
+leads even at the lower bound (a), but that data is optimistic (see the note at the top).
 
 What the hand-written results show (**written by hand after these results were seen**, on 2026-12-09; no weights
 were changed on that set). The free-text misses described before this mapping (the relevant report filed under a
@@ -95,6 +97,9 @@ Best possible P@5 on these queries: 0.200 (most queries have one relevant report
 The pool has 95 reports, so the newest-100 cap does not bite here and the previous and
 no-cap rows are identical. With so few queries, MRR is the most telling column.
 
+The "migration table only" row is not independent of this set: the table was written from the category values in
+both eval sets, so it covers exactly the values they contain. Unseen free-text variants would fall to `other`.
+
 ### Synthetic test half by tag — SYNTHETIC
 
 R@5 and MRR on the test queries that carry each tag. Tags on fewer than 5 test queries show –.
@@ -127,10 +132,10 @@ tokenises every candidate and builds an IDF table per request, so its time grows
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 3.40 | 10.65 | 12.18 | 35.80 | 85.47 | 195.56 |
-| previous algorithm | 0.72 | 1.88 | 0.74 | 1.94 | 0.79 | 2.25 |
-| previous, no cap (diagnostic) | 3.11 | 7.26 | 19.94 | 41.89 | 57.06 | 107.35 |
-| §7 scorer | 7.73 | 16.91 | 31.35 | 45.37 | 107.77 | 205.55 |
+| keyword baseline | 0.98 | 1.34 | 4.05 | 6.14 | 25.66 | 34.27 |
+| previous algorithm | 0.35 | 0.54 | 0.37 | 0.52 | 0.50 | 0.92 |
+| previous, no cap (diagnostic) | 1.34 | 2.26 | 9.31 | 13.56 | 49.53 | 65.51 |
+| §7 scorer | 5.81 | 7.31 | 19.60 | 23.77 | 104.54 | 126.49 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
 The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
@@ -171,6 +176,10 @@ keep their free-text categories; `test/matching/category-map.ts` maps them when 
 1. **By value:** the migration's own table (copied, and checked against the SQL the migration runs), so a value
    lands where the migration put it in the database. A calculator filed under Stationery and one filed under
    Electronics still land in different categories, as they would for two real users.
+   **The table was written from the category values in both eval sets** (the development database had one
+   report), so it covers exactly the values the sets contain. It is not independent of the test data: free-text
+   variants it has not seen would fall to `other`. In production, new reports pick their category from the
+   dropdown, so this table only affects legacy rows and the frozen eval sets.
 2. **Values the table sends to other** (accessories, kitchen, others, personal items) stand for something a user picking from the
    list would rarely choose `other` for, so each such report gets a chosen category:
    - **Synthetic:** one choice per generator kind (`SYNTHETIC_BY_KIND`), written and shown to the project owner
