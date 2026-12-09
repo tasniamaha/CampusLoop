@@ -11,15 +11,33 @@ project.md §7 and §11: Precision@5, Recall@5 and Mean Reciprocal Rank against 
 
 **§7 scorer against the keyword baseline** (generated from the tables below):
 
-- Synthetic test half: R@5 0.487 vs 0.313 (higher), MRR 0.378 vs 0.229 (higher).
-- Synthetic tuning half: R@5 0.625 vs 0.438 (higher), MRR 0.489 vs 0.357 (higher).
-- Hand-written set: R@5 0.650 vs 0.950 (lower), MRR 0.416 vs 0.733 (lower).
+- Synthetic test half, (b) per-kind choice: R@5 0.850 vs 0.313 (higher), MRR 0.662 vs 0.229 (higher).
+- Synthetic tuning half, (b) per-kind choice: R@5 0.875 vs 0.438 (higher), MRR 0.794 vs 0.357 (higher).
+- Hand-written set: R@5 1.000 vs 0.950 (higher), MRR 0.783 vs 0.733 (higher).
 
-The scorer beats the baseline on synthetic data and loses to it on the hand-written set, so **no improvement is
-claimed.** What the hand-written misses show (read by hand at commit time; no weights were changed on that set): in
-each of the 7 queries whose relevant report is not in the top 5, the relevant report has a different free-text
-category (Bottle and Personal items, Clothes and Clothing, Storage and Electronics), so it scores 0 of the 25 category
-points while other items filed under the same category word collect them. Category is an exact match by design.
+Every system sees the fixed category list, mapped at load time (see Category mapping under Datasets). The synthetic
+headline uses **(b) the per-kind choice, an upper bound**: both sides of a match always get the same category, so
+it is optimistic. Each synthetic table also shows **(a) other stays other, the lower bound**, and the §7 scorer on
+the original free-text categories as a diagnostic.
+
+**No improvement over the baseline is claimed on the hand-written set.** Its R@5 and MRR lead is about one query's
+worth (one query moves MRR by up to 0.050). With the migration table alone and none of the 16 chosen categories, the
+scorer's MRR is 0.741 against the baseline's 0.733; the chosen categories, which were not blind, add
+0.042. On synthetic data the scorer leads even at the lower bound (a), but that data is optimistic (see the note at the top).
+
+What the hand-written results show (**written by hand after these results were seen**, on 2026-12-09; no weights
+were changed on that set). The free-text misses described before this mapping (the relevant report filed under a
+different category word, such as Bottle and Personal items, or Clothes and Clothing) are gone: the relevant report
+is now in the top 5 for all 20 queries. It is first for 13. The other 7:
+
+- "Lost my student ID" (3rd): the relevant report is filed under Documents, the query under ID card. That is a
+  real disagreement the fixed list keeps, and two other ID-card reports outrank it.
+- "Blue Milton water bottle" (4th), "Denim jacket" (4th) and "Pencil case" (3rd): other items in the same category
+  outrank it, including a "Denim jacket found" hard negative.
+- "Lost glasses" (2nd, below sunglasses) and "lost my jbl hedphones" (2nd, below JBL earbuds): look-alike items in the
+  same category.
+- "Lost Redmi phone" (2nd): a generic found phone outranks it. The scorer has no brand-alias list (Redmi and
+  Xiaomi), by design.
 
 ## Results
 
@@ -28,9 +46,11 @@ points while other items filed under the same category word collect them. Catego
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.080 | 0.313 | 0.229 |
-| previous algorithm | 0.010 | 0.037 | 0.072 |
-| previous, no cap (diagnostic) | 0.090 | 0.350 | 0.338 |
-| §7 scorer | 0.115 | 0.487 | 0.378 |
+| previous algorithm | 0.045 | 0.188 | 0.107 |
+| previous, no cap (diagnostic) | 0.135 | 0.550 | 0.445 |
+| §7 scorer | 0.205 | 0.850 | 0.662 |
+| §7 scorer, (a) other stays other: lower bound | 0.195 | 0.813 | 0.621 |
+| §7 scorer, free-text categories (diagnostic) | 0.115 | 0.487 | 0.378 |
 
 Best possible P@5 on these queries: 0.235 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
@@ -39,13 +59,16 @@ Best possible P@5 on these queries: 0.235 (most queries have one relevant report
 ### Synthetic set, tuning half (40 queries) — SYNTHETIC
 
 Reported for completeness. Any weight tuning uses this half only, so the test half above is the number to quote.
+The planned grid search tunes on this half with (b) the per-kind choice.
 
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.105 | 0.438 | 0.357 |
-| previous algorithm | 0.055 | 0.237 | 0.211 |
-| previous, no cap (diagnostic) | 0.120 | 0.487 | 0.437 |
-| §7 scorer | 0.155 | 0.625 | 0.489 |
+| previous algorithm | 0.075 | 0.338 | 0.289 |
+| previous, no cap (diagnostic) | 0.180 | 0.738 | 0.596 |
+| §7 scorer | 0.210 | 0.875 | 0.794 |
+| §7 scorer, (a) other stays other: lower bound | 0.205 | 0.850 | 0.741 |
+| §7 scorer, free-text categories (diagnostic) | 0.155 | 0.625 | 0.489 |
 
 Best possible P@5 on these queries: 0.240 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
@@ -61,9 +84,11 @@ changed; see the review record under Datasets.
 | System | P@5 | R@5 | MRR |
 | --- | ---: | ---: | ---: |
 | keyword baseline | 0.190 | 0.950 | 0.733 |
-| previous algorithm | 0.110 | 0.550 | 0.401 |
-| previous, no cap (diagnostic) | 0.110 | 0.550 | 0.401 |
-| §7 scorer | 0.130 | 0.650 | 0.416 |
+| previous algorithm | 0.200 | 1.000 | 0.642 |
+| previous, no cap (diagnostic) | 0.200 | 1.000 | 0.642 |
+| §7 scorer | 0.200 | 1.000 | 0.783 |
+| §7 scorer, migration table only, no chosen categories (diagnostic) | 0.200 | 1.000 | 0.741 |
+| §7 scorer, free-text categories (diagnostic) | 0.130 | 0.650 | 0.416 |
 
 Best possible P@5 on these queries: 0.200 (most queries have one relevant report, so a perfect ranking scores 0.2 on them).
 
@@ -79,19 +104,19 @@ gain on a tag here is optimistic. Check any such gain against the hand-written s
 | Tag | Queries | keyword baseline R@5 | keyword baseline MRR | previous algorithm R@5 | previous algorithm MRR | previous, no cap (diagnostic) R@5 | previous, no cap (diagnostic) MRR | §7 scorer R@5 | §7 scorer MRR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | brand-alias | 2 | – | – | – | – | – | – | – | – |
-| brand-missing | 19 | 0.211 | 0.154 | 0.026 | 0.076 | 0.289 | 0.312 | 0.289 | 0.249 |
-| category-differs | 30 | 0.317 | 0.256 | 0.017 | 0.059 | 0.267 | 0.283 | 0.317 | 0.247 |
-| colour-conflict | 7 | 0.429 | 0.531 | 0.071 | 0.155 | 0.429 | 0.487 | 0.286 | 0.285 |
-| colour-missing | 6 | 0.167 | 0.093 | 0.167 | 0.211 | 0.500 | 0.400 | 0.500 | 0.379 |
-| found-before-window | 6 | 0.417 | 0.432 | 0.083 | 0.175 | 0.417 | 0.401 | 0.417 | 0.440 |
-| found-late | 7 | 0.286 | 0.321 | 0.000 | 0.051 | 0.000 | 0.039 | 0.357 | 0.131 |
-| hard-negatives | 27 | 0.259 | 0.212 | 0.056 | 0.104 | 0.222 | 0.295 | 0.519 | 0.367 |
-| location-wording-differs | 35 | 0.300 | 0.220 | 0.014 | 0.053 | 0.257 | 0.258 | 0.443 | 0.333 |
-| multi-relevant | 7 | 0.500 | 0.553 | 0.071 | 0.148 | 0.571 | 0.693 | 0.500 | 0.541 |
-| noun-synonym | 33 | 0.288 | 0.243 | 0.045 | 0.085 | 0.333 | 0.334 | 0.500 | 0.391 |
-| time-window | 16 | 0.313 | 0.210 | 0.000 | 0.013 | 0.313 | 0.242 | 0.438 | 0.278 |
-| typo | 13 | 0.346 | 0.239 | 0.000 | 0.027 | 0.308 | 0.342 | 0.500 | 0.348 |
-| vague-location | 8 | 0.375 | 0.328 | 0.000 | 0.023 | 0.500 | 0.336 | 0.500 | 0.356 |
+| brand-missing | 19 | 0.211 | 0.154 | 0.237 | 0.117 | 0.658 | 0.482 | 0.842 | 0.653 |
+| category-differs | 30 | 0.317 | 0.256 | 0.217 | 0.105 | 0.567 | 0.436 | 0.833 | 0.637 |
+| colour-conflict | 7 | 0.429 | 0.531 | 0.286 | 0.190 | 0.786 | 0.661 | 0.857 | 0.616 |
+| colour-missing | 6 | 0.167 | 0.093 | 0.500 | 0.250 | 0.667 | 0.576 | 0.667 | 0.575 |
+| found-before-window | 6 | 0.417 | 0.432 | 0.167 | 0.190 | 0.500 | 0.529 | 0.667 | 0.578 |
+| found-late | 7 | 0.286 | 0.321 | 0.357 | 0.143 | 0.143 | 0.129 | 0.714 | 0.340 |
+| hard-negatives | 27 | 0.259 | 0.212 | 0.278 | 0.153 | 0.500 | 0.364 | 0.852 | 0.589 |
+| location-wording-differs | 35 | 0.300 | 0.220 | 0.186 | 0.093 | 0.486 | 0.366 | 0.829 | 0.632 |
+| multi-relevant | 7 | 0.500 | 0.553 | 0.214 | 0.179 | 0.714 | 0.873 | 1.000 | 1.000 |
+| noun-synonym | 33 | 0.288 | 0.243 | 0.227 | 0.125 | 0.515 | 0.422 | 0.848 | 0.650 |
+| time-window | 16 | 0.313 | 0.210 | 0.063 | 0.039 | 0.375 | 0.335 | 0.750 | 0.566 |
+| typo | 13 | 0.346 | 0.239 | 0.192 | 0.077 | 0.423 | 0.459 | 0.769 | 0.681 |
+| vague-location | 8 | 0.375 | 0.328 | 0.125 | 0.060 | 0.625 | 0.570 | 1.000 | 0.771 |
 
 ### Scorer latency (ms per query)
 
@@ -102,10 +127,10 @@ tokenises every candidate and builds an IDF table per request, so its time grows
 
 | System | 300 p50 | 300 p95 | 1000 p50 | 1000 p95 | 5000 p50 | 5000 p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keyword baseline | 1.74 | 2.91 | 6.38 | 9.21 | 60.61 | 202.63 |
-| previous algorithm | 0.52 | 0.85 | 0.64 | 1.63 | 0.63 | 1.51 |
-| previous, no cap (diagnostic) | 3.86 | 18.49 | 9.52 | 21.39 | 43.18 | 56.26 |
-| §7 scorer | 4.21 | 6.45 | 17.51 | 27.50 | 98.08 | 138.27 |
+| keyword baseline | 3.40 | 10.65 | 12.18 | 35.80 | 85.47 | 195.56 |
+| previous algorithm | 0.72 | 1.88 | 0.74 | 1.94 | 0.79 | 2.25 |
+| previous, no cap (diagnostic) | 3.11 | 7.26 | 19.94 | 41.89 | 57.06 | 107.35 |
+| §7 scorer | 7.73 | 16.91 | 31.35 | 45.37 | 107.77 | 205.55 |
 
 Measured on Node v24.22.2, win32, 13th Gen Intel(R) Core(TM) i7-1355U, under Vitest in a single worker.
 The previous algorithm scores only the 100 newest candidates, so its time stays flat as the pool grows; the
@@ -136,6 +161,32 @@ Hewlett-Packard, Redmi and Xiaomi), colour clashes (a gold frame in a brown case
 owner's window.
 
 Query tags: `brand-alias` 2, `brand-missing` 9, `category-differs` 16, `colour-conflict` 1, `found-before-window` 1, `hard-negatives` 18, `location-wording-differs` 20, `noun-synonym` 14, `time-window` 3, `typo` 1, `vague-location` 2.
+
+### Category mapping (fixed category list)
+
+Reports now pick from a fixed list of 13 categories (migration 1793900000000, project.md §12). The frozen files
+keep their free-text categories; `test/matching/category-map.ts` maps them when the eval loads them, and
+`category-map.spec.ts` checks the map. **Neither JSON file changed.**
+
+1. **By value:** the migration's own table (copied, and checked against the SQL the migration runs), so a value
+   lands where the migration put it in the database. A calculator filed under Stationery and one filed under
+   Electronics still land in different categories, as they would for two real users.
+2. **Values the table sends to other** (accessories, kitchen, others, personal items) stand for something a user picking from the
+   list would rarely choose `other` for, so each such report gets a chosen category:
+   - **Synthetic:** one choice per generator kind (`SYNTHETIC_BY_KIND`), written and shown to the project owner
+     before the eval was run on mapped data. Both sides of a match get the same choice, so (b) is an **upper
+     bound**; (a), which leaves them as `other`, is the **lower bound**. The `category-differs` tag still describes
+     the original free text.
+   - **Hand-written** (`HUMAN_BY_REPORT`): proposed by AI assistants (Claude in chat for 14 reports, Claude Code
+     for the 2 sunglasses reports), both of which had seen the hand-written results, from each report's title and
+     description only; reviewed and accepted by the project owner, who had also seen the misses. **Not blind.**
+     13 of the 16 are unambiguous. The judgement calls: "Lanyard found" (a lanyard with keys attached) as `keys`,
+     where `id-cards` or `other` would also be defensible; and "Food container found" and "Food container" (plastic
+     food containers) as `bottles-containers`, the closest list category rather than a literal fit.
+
+- Synthetic (b): 380 reports: 275 mapped by the migration table, 105 chosen, 0 left as other.
+- Synthetic (a): 380 reports: 275 mapped by the migration table, 0 chosen, 105 left as other.
+- Hand-written: 115 reports: 99 mapped by the migration table, 16 chosen, 0 left as other.
 
 ### Relevance review of the hand-written set (2026-11-15)
 

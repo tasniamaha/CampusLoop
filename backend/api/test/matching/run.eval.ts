@@ -4,7 +4,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { generateDistractors, SYNTHETIC_SEED } from './generate-synthetic.js';
+import { applyCategoryMap, humanOverride, syntheticOverride, type CategoryChange } from './category-map.js';
+import { generateDistractors, generateSyntheticWithKinds, SYNTHETIC_SEED } from './generate-synthetic.js';
 import { mean, percentile, recallAt, reciprocalRank, score, type Scores } from './metrics.js';
 import { keywordBaseline, PREVIOUS_TAKE, section7Scorer, SYSTEMS } from './systems.js';
 import { rankAll, type EvalDataset, type EvalQuery, type EvalReport, type MatchSystem } from './types.js';
@@ -44,22 +45,39 @@ const f3 = (value: number) => value.toFixed(3);
 const ms = (value: number) => value.toFixed(2);
 const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
 
-function scoreTable(results: Map<MatchSystem, Scores>): string[] {
+/** `extra`: additional named rows (diagnostics), shown after the systems. */
+function scoreTable(results: Map<MatchSystem, Scores>, extra: readonly (readonly [string, Scores])[] = []): string[] {
   const ceiling = [...results.values()][0].ceilingP5;
+  const rows: (readonly [string, Scores])[] = [...[...results].map(([system, s]) => [system.name, s] as const), ...extra];
   return [
     row(['System', 'P@5', 'R@5', 'MRR']),
     row(['---', '---:', '---:', '---:']),
-    ...[...results].map(([system, s]) => row([system.name, f3(s.precision5), f3(s.recall5), f3(s.mrr)])),
+    ...rows.map(([name, s]) => row([name, f3(s.precision5), f3(s.recall5), f3(s.mrr)])),
     '',
     `Best possible P@5 on these queries: ${f3(ceiling)} (most queries have one relevant report, so a perfect ranking scores 0.2 on them).`,
   ];
 }
 
+const LOWER_BOUND = '§7 scorer, (a) other stays other: lower bound';
+const FREE_TEXT = '§7 scorer, free-text categories (diagnostic)';
+const TABLE_ONLY = '§7 scorer, migration table only, no chosen categories (diagnostic)';
+
 it('writes docs/matching-eval.md', () => {
-  const synthetic = load('./data/synthetic.json');
-  const human = load('./data/human.json');
-  const tuning = synthetic.queries.filter((q) => q.split === 'tuning');
-  const test = synthetic.queries.filter((q) => q.split === 'test');
+  const rawSynthetic = load('./data/synthetic.json');
+  const rawHuman = load('./data/human.json');
+
+  // Every system sees list categories (category-map.ts). Synthetic headline: (b) the per-kind
+  // choice. (a) and the raw free text are scored for the §7 scorer only, as extra rows.
+  const { kinds } = generateSyntheticWithKinds();
+  const upper = applyCategoryMap(rawSynthetic, syntheticOverride(kinds));
+  const lower = applyCategoryMap(rawSynthetic);
+  const mappedHuman = applyCategoryMap(rawHuman, humanOverride);
+  const tableOnlyHuman = applyCategoryMap(rawHuman).dataset;
+  const synthetic = upper.dataset;
+  const human = mappedHuman.dataset;
+  const splitOf = (d: EvalDataset, split: EvalQuery['split']) => d.queries.filter((q) => q.split === split);
+  const tuning = splitOf(synthetic, 'tuning');
+  const test = splitOf(synthetic, 'test');
 
   const byTest = new Map<MatchSystem, Ranked[]>();
   const sets = { tuning: new Map<MatchSystem, Scores>(), test: new Map<MatchSystem, Scores>(), human: new Map<MatchSystem, Scores>() };
@@ -70,6 +88,30 @@ it('writes docs/matching-eval.md', () => {
     sets.tuning.set(system, toScores(run(system, tuning, synthetic.pool)));
     sets.human.set(system, toScores(run(system, human.queries, human.pool)));
   }
+  const scorerOn = (d: EvalDataset, queries: readonly EvalQuery[]) => toScores(run(section7Scorer, queries, d.pool));
+  const extraRows = {
+    test: [
+      [LOWER_BOUND, scorerOn(lower.dataset, splitOf(lower.dataset, 'test'))],
+      [FREE_TEXT, scorerOn(rawSynthetic, splitOf(rawSynthetic, 'test'))],
+    ] as const,
+    tuning: [
+      [LOWER_BOUND, scorerOn(lower.dataset, splitOf(lower.dataset, 'tuning'))],
+      [FREE_TEXT, scorerOn(rawSynthetic, splitOf(rawSynthetic, 'tuning'))],
+    ] as const,
+    human: [
+      [TABLE_ONLY, scorerOn(tableOnlyHuman, tableOnlyHuman.queries)],
+      [FREE_TEXT, scorerOn(rawHuman, rawHuman.queries)],
+    ] as const,
+  };
+  const humanTableOnly = extraRows.human[0][1];
+
+  /** "n reports kept by the migration table, m chosen, k left as other" for one mapping. */
+  const mappingCounts = (changes: readonly CategoryChange[]) => {
+    const n = (source: CategoryChange['source']) => changes.filter((c) => c.source === source).length;
+    return `${changes.length} reports: ${n('value')} mapped by the migration table, ${n('override')} chosen, ${n('other')} left as other`;
+  };
+  const otherValues = (changes: readonly CategoryChange[]) =>
+    [...new Set(changes.filter((c) => c.source !== 'value').map((c) => c.from.trim().toLowerCase()))].sort().join(', ');
 
   // Per-tag breakdown on the synthetic test half.
   const tags = [...new Set(test.flatMap((q) => q.tags))].sort();
@@ -140,29 +182,48 @@ it('writes docs/matching-eval.md', () => {
     '',
     '**§7 scorer against the keyword baseline** (generated from the tables below):',
     '',
-    compare('Synthetic test half', sets.test),
-    compare('Synthetic tuning half', sets.tuning),
+    compare('Synthetic test half, (b) per-kind choice', sets.test),
+    compare('Synthetic tuning half, (b) per-kind choice', sets.tuning),
     compare('Hand-written set', sets.human),
     '',
-    'The scorer beats the baseline on synthetic data and loses to it on the hand-written set, so **no improvement is',
-    'claimed.** What the hand-written misses show (read by hand at commit time; no weights were changed on that set): in',
-    'each of the 7 queries whose relevant report is not in the top 5, the relevant report has a different free-text',
-    'category (Bottle and Personal items, Clothes and Clothing, Storage and Electronics), so it scores 0 of the 25 category',
-    'points while other items filed under the same category word collect them. Category is an exact match by design.',
+    'Every system sees the fixed category list, mapped at load time (see Category mapping under Datasets). The synthetic',
+    'headline uses **(b) the per-kind choice, an upper bound**: both sides of a match always get the same category, so',
+    'it is optimistic. Each synthetic table also shows **(a) other stays other, the lower bound**, and the §7 scorer on',
+    'the original free-text categories as a diagnostic.',
+    '',
+    `**No improvement over the baseline is claimed on the hand-written set.** Its R@5 and MRR lead is about one query's`,
+    `worth (one query moves MRR by up to ${f3(1 / human.queries.length)}). With the migration table alone and none of the 16 chosen categories, the`,
+    `scorer's MRR is ${f3(humanTableOnly.mrr)} against the baseline's ${f3(sets.human.get(keywordBaseline)!.mrr)}; the chosen categories, which were not blind, add`,
+    `${f3(sets.human.get(section7Scorer)!.mrr - humanTableOnly.mrr)}. On synthetic data the scorer leads even at the lower bound (a), but that data is optimistic (see the note at the top).`,
+    '',
+    'What the hand-written results show (**written by hand after these results were seen**, on 2026-12-09; no weights',
+    'were changed on that set). The free-text misses described before this mapping (the relevant report filed under a',
+    'different category word, such as Bottle and Personal items, or Clothes and Clothing) are gone: the relevant report',
+    'is now in the top 5 for all 20 queries. It is first for 13. The other 7:',
+    '',
+    '- "Lost my student ID" (3rd): the relevant report is filed under Documents, the query under ID card. That is a',
+    '  real disagreement the fixed list keeps, and two other ID-card reports outrank it.',
+    '- "Blue Milton water bottle" (4th), "Denim jacket" (4th) and "Pencil case" (3rd): other items in the same category',
+    '  outrank it, including a "Denim jacket found" hard negative.',
+    '- "Lost glasses" (2nd, below sunglasses) and "lost my jbl hedphones" (2nd, below JBL earbuds): look-alike items in the',
+    '  same category.',
+    '- "Lost Redmi phone" (2nd): a generic found phone outranks it. The scorer has no brand-alias list (Redmi and',
+    '  Xiaomi), by design.',
     '',
     '## Results',
     '',
     `### Synthetic set, test half (${test.length} queries) — SYNTHETIC`,
     '',
-    ...scoreTable(sets.test),
+    ...scoreTable(sets.test, extraRows.test),
     '',
     reach(test),
     '',
     `### Synthetic set, tuning half (${tuning.length} queries) — SYNTHETIC`,
     '',
     'Reported for completeness. Any weight tuning uses this half only, so the test half above is the number to quote.',
+    'The planned grid search tunes on this half with (b) the per-kind choice.',
     '',
-    ...scoreTable(sets.tuning),
+    ...scoreTable(sets.tuning, extraRows.tuning),
     '',
     reach(tuning),
     '',
@@ -173,7 +234,7 @@ it('writes docs/matching-eval.md', () => {
     'The review was held **after the §7 scorer results above had been seen**, so it is not blind to them. No label',
     'changed; see the review record under Datasets.',
     '',
-    ...scoreTable(sets.human),
+    ...scoreTable(sets.human, extraRows.human),
     '',
     `The pool has ${human.pool.length} reports, so the newest-${PREVIOUS_TAKE} cap does not bite here and the previous and`,
     'no-cap rows are identical. With so few queries, MRR is the most telling column.',
@@ -228,6 +289,32 @@ it('writes docs/matching-eval.md', () => {
     "owner's window.",
     '',
     `Query tags: ${tagCounts(human)}.`,
+    '',
+    '### Category mapping (fixed category list)',
+    '',
+    'Reports now pick from a fixed list of 13 categories (migration 1793900000000, project.md §12). The frozen files',
+    'keep their free-text categories; `test/matching/category-map.ts` maps them when the eval loads them, and',
+    '`category-map.spec.ts` checks the map. **Neither JSON file changed.**',
+    '',
+    '1. **By value:** the migration\'s own table (copied, and checked against the SQL the migration runs), so a value',
+    '   lands where the migration put it in the database. A calculator filed under Stationery and one filed under',
+    '   Electronics still land in different categories, as they would for two real users.',
+    `2. **Values the table sends to other** (${otherValues(upper.changes)}) stand for something a user picking from the`,
+    '   list would rarely choose `other` for, so each such report gets a chosen category:',
+    '   - **Synthetic:** one choice per generator kind (`SYNTHETIC_BY_KIND`), written and shown to the project owner',
+    '     before the eval was run on mapped data. Both sides of a match get the same choice, so (b) is an **upper',
+    '     bound**; (a), which leaves them as `other`, is the **lower bound**. The `category-differs` tag still describes',
+    '     the original free text.',
+    '   - **Hand-written** (`HUMAN_BY_REPORT`): proposed by AI assistants (Claude in chat for 14 reports, Claude Code',
+    '     for the 2 sunglasses reports), both of which had seen the hand-written results, from each report\'s title and',
+    '     description only; reviewed and accepted by the project owner, who had also seen the misses. **Not blind.**',
+    '     13 of the 16 are unambiguous. The judgement calls: "Lanyard found" (a lanyard with keys attached) as `keys`,',
+    '     where `id-cards` or `other` would also be defensible; and "Food container found" and "Food container" (plastic',
+    '     food containers) as `bottles-containers`, the closest list category rather than a literal fit.',
+    '',
+    `- Synthetic (b): ${mappingCounts(upper.changes)}.`,
+    `- Synthetic (a): ${mappingCounts(lower.changes)}.`,
+    `- Hand-written: ${mappingCounts(mappedHuman.changes)}.`,
     '',
     '### Relevance review of the hand-written set (2026-11-15)',
     '',

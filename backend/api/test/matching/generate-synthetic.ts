@@ -1,4 +1,4 @@
-// Synthetic, labelled lost-and-found set for project.md §7 evaluation.
+// Synthetic, labelled lost-and-found set for project.md Â§7 evaluation.
 //
 // Each case is one physical item. It produces a LOST report (the query), one or two FOUND reports
 // of the same item (the relevant answers), and often hard negatives: found reports that look
@@ -262,10 +262,18 @@ function foundDelay(rng: Rng): number {
 }
 
 export function generateSynthetic(seed = SYNTHETIC_SEED): EvalDataset {
+  return generateSyntheticWithKinds(seed).dataset;
+}
+
+/**
+ * The dataset plus the generator kind (catalog key) of every report, query and pool alike, by id.
+ * The kinds are not in the frozen JSON; the eval's category map uses them (category-map.ts).
+ */
+export function generateSyntheticWithKinds(seed = SYNTHETIC_SEED): { dataset: EvalDataset; kinds: ReadonlyMap<string, string> } {
   const rng = createRng(seed);
-  type PoolEntry = { report: Omit<EvalReport, 'id'>; caseIndex: number | null };
+  type PoolEntry = { report: Omit<EvalReport, 'id'>; caseIndex: number | null; kind: string };
   const pool: PoolEntry[] = [];
-  const cases: { lost: Omit<EvalReport, 'id'>; tags: Set<string> }[] = [];
+  const cases: { lost: Omit<EvalReport, 'id'>; tags: Set<string>; kind: string }[] = [];
 
   for (let caseIndex = 0; caseIndex < QUERY_COUNT; caseIndex++) {
     const item = randomItem(rng);
@@ -296,21 +304,21 @@ export function generateSynthetic(seed = SYNTHETIC_SEED): EvalDataset {
       if (normal(r.location) !== normal(lost.report.location)) tags.add('location-wording-differs');
       if (r.itemDate < window.from) tags.add('found-before-window');
       if (daysBetween(window.to ?? window.from, r.itemDate) > 3) tags.add('found-late');
-      pool.push({ report: r, caseIndex });
+      pool.push({ report: r, caseIndex, kind: item.kind.key });
     }
 
     const negatives = hardNegatives(rng, item, window);
     if (negatives.length) tags.add('hard-negatives');
     for (const negative of negatives) {
-      pool.push({ report: renderFound(rng, negative, negative.date, { allowConflict: false }).report, caseIndex: null });
+      pool.push({ report: renderFound(rng, negative, negative.date, { allowConflict: false }).report, caseIndex: null, kind: negative.kind.key });
     }
-    cases.push({ lost: lost.report, tags });
+    cases.push({ lost: lost.report, tags, kind: item.kind.key });
   }
 
   if (pool.length > POOL_SIZE) throw new Error(`Pool overflow: ${pool.length} > ${POOL_SIZE}`);
   while (pool.length < POOL_SIZE) {
     const item = randomItem(rng);
-    pool.push({ report: renderFound(rng, item, item.date).report, caseIndex: null });
+    pool.push({ report: renderFound(rng, item, item.date).report, caseIndex: null, kind: item.kind.key });
   }
 
   // Shuffle before numbering so ids carry no hint of which case a report came from.
@@ -326,7 +334,11 @@ export function generateSynthetic(seed = SYNTHETIC_SEED): EvalDataset {
     tags: [...c.tags].sort(),
   }));
 
-  return {
+  const kinds = new Map<string, string>([
+    ...numbered.map((entry) => [entry.id, entry.kind] as const),
+    ...queries.map((q, i) => [q.report.id, cases[i].kind] as const),
+  ]);
+  const dataset: EvalDataset = {
     name: 'synthetic',
     description:
       `Template-generated campus lost-and-found reports (seed ${seed}). ${QUERY_COUNT} LOST queries ` +
@@ -336,6 +348,7 @@ export function generateSynthetic(seed = SYNTHETIC_SEED): EvalDataset {
     pool: numbered.map(({ id, report }) => ({ id, ...report })),
     queries,
   };
+  return { dataset, kinds };
 }
 
 /** Extra unlabelled FOUND reports to grow a pool for latency runs (300, 1000, 5000). */
